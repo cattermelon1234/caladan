@@ -19,7 +19,14 @@ net_src = $(wildcard net/*.c)
 net_obj = $(net_src:.c=.o)
 
 # iokernel - a soft-NIC service
-iokernel_src = $(wildcard iokernel/*.c) $(wildcard iokernel/directpath/*.c)
+afxdp_src = iokernel/afxdp.c iokernel/afxdp_stub.c
+iokernel_src = $(filter-out $(afxdp_src), \
+	$(wildcard iokernel/*.c) $(wildcard iokernel/directpath/*.c))
+ifeq ($(CONFIG_AF_XDP),y)
+iokernel_src += iokernel/afxdp.c
+else
+iokernel_src += iokernel/afxdp_stub.c
+endif
 iokernel_obj = $(iokernel_src:.c=.o)
 
 # runtime - a user-level threading and networking library
@@ -109,5 +116,5 @@ submodules-clean:
 .PHONY: clean
 clean:
 	rm -f $(obj) $(dep) libbase.a libnet.a libruntime.a \
-	iokerneld $(test_targets)
+	$(afxdp_src:.c=.o) $(afxdp_src:.c=.d) iokerneld $(test_targets)
 	$(MAKE) -C shim/ clean

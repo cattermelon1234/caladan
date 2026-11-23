@@ -17,7 +17,6 @@
  * Only the dataplane thread touches the rings and the ledger.
  */
 
-#ifdef AF_XDP
 #include <errno.h>
 #include <inttypes.h>
 #include <net/if.h>
@@ -32,22 +31,17 @@
 #include <rte_hash.h>
 #include <xdp/xsk.h>
 
+#include <base/log.h>
+#include <base/time.h>
 #include <net/arp.h>
 #include <net/tcp.h>
 #include <net/udp.h>
-#endif
-
-#include <base/log.h>
-#include <base/time.h>
 
 #include "defs.h"
 #include "afxdp.h"
+#include "afxdp_hash.h"
 
 struct afxdp_cfg afxdp_cfg;
-
-#ifdef AF_XDP
-
-#include "afxdp_hash.h"
 
 #ifndef SOL_XDP
 #define SOL_XDP 283
@@ -636,16 +630,3 @@ int afxdp_init(void)
 		 AFXDP_FRAME_SIZE, AFXDP_FILL_RING_SIZE);
 	return 0;
 }
-
-#else /* AF_XDP */
-
-/* main() rejects the afxdp option when built without CONFIG_AF_XDP */
-int afxdp_init(void) { return 0; }
-bool afxdp_rx_poll(void) { return false; }
-void afxdp_log_stats(void) { }
-bool afxdp_stop_requested(void) { return false; }
-void afxdp_shutdown(void) { }
-bool afxdp_frame_return(struct proc *p, shmptr_t off) { return false; }
-void afxdp_reclaim_proc_frames(struct proc *p) { }
-
-#endif /* AF_XDP */
