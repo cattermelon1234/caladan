@@ -17,6 +17,7 @@
 
 #include "defs.h"
 #include "sched.h"
+#include "afxdp.h"
 
 #define IP_TO_PROC_ENTRIES	IOKERNEL_MAX_PROC
 
@@ -273,6 +274,9 @@ void dp_clients_remove_client(struct proc *p)
 
 	for (size_t i = 0; i < p->thread_count; i++)
 		unpoll_thread(&p->threads[i]);
+
+	if (cfg.af_xdp)
+		afxdp_reclaim_proc_frames(p);
 
 	while (true) {
 		pdata = list_pop(&p->owned_rx_bufs, struct rx_priv_data, link);

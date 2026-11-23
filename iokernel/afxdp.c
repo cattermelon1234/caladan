@@ -29,7 +29,12 @@
 
 #include <linux/if_link.h>
 #include <linux/if_xdp.h>
+#include <rte_hash.h>
 #include <xdp/xsk.h>
+
+#include <net/arp.h>
+#include <net/tcp.h>
+#include <net/udp.h>
 #endif
 
 #include <base/log.h>
@@ -227,14 +232,110 @@ static void fill_refill(void)
  * runtime (it comes back through afxdp_frame_return()), or false if the
  * caller should recycle it now.
  *
- * For now packets are only counted. Delivering them to runtimes (ip_to_proc
- * lookup, afxdp_flow_hash(), rx_send_to_runtime()) is the next step.
+ * The runtime reads the packet from shared UMEM and returns its offset after
+ * copying it. Keep the frame out of the Fill ring until that completion.
  */
 static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
 {
+	const struct eth_hdr *eth = data;
+	struct proc *p;
+	union rxq_cmd cmd = {0};
+	uint32_t dst_ip, hash, hash_len = len;
+
 	ax.stats.rx_packets++;
 	ax.stats.rx_bytes += len;
-	return false;
+
+	if (unlikely(len < sizeof(*eth)))
+		return false;
+
+	switch (ntoh16(eth->type)) {
+	case ETHTYPE_IP: {
+		struct ip_hdr ip;
+		uint32_t ip_len, l4_len;
+		const char *l4 = (const char *)data + sizeof(*eth) + sizeof(ip);
+
+		if (unlikely(len < sizeof(*eth) + sizeof(ip)))
+			return false;
+		memcpy(&ip, eth + 1, sizeof(ip));
+		ip_len = ntoh16(ip.len);
+
+		/* Match the runtime: no IPv4 options or fragmented packets. */
+		if (unlikely(ip.version != IPVERSION ||
+			     ip.header_len * sizeof(uint32_t) != sizeof(ip) ||
+			     (ntoh16(ip.off) & (IP_MF | IP_OFFMASK)) ||
+			     ip_len < sizeof(ip) ||
+			     ip_len > len - sizeof(*eth)))
+			return false;
+
+		l4_len = ip_len - sizeof(ip);
+		if (ip.proto == IPPROTO_TCP) {
+			struct tcp_hdr tcp;
+
+			if (unlikely(l4_len < sizeof(tcp)))
+				return false;
+			memcpy(&tcp, l4, sizeof(tcp));
+			if (unlikely(tcp.off * sizeof(uint32_t) < sizeof(tcp) ||
+				     tcp.off * sizeof(uint32_t) > l4_len))
+				return false;
+		} else if (ip.proto == IPPROTO_UDP) {
+			struct udp_hdr udp;
+
+			if (unlikely(l4_len < sizeof(udp)))
+				return false;
+			memcpy(&udp, l4, sizeof(udp));
+			if (unlikely(ntoh16(udp.len) < sizeof(udp) ||
+				     ntoh16(udp.len) > l4_len))
+				return false;
+		}
+
+		dst_ip = ntoh32(ip.daddr);
+		/* Ethernet padding must not be interpreted as transport ports. */
+		hash_len = sizeof(*eth) + ip_len;
+		break;
+	}
+	case ETHTYPE_ARP: {
+		struct arp_hdr arp;
+		struct arp_hdr_ethip addrs;
+
+		if (unlikely(len < sizeof(*eth) + sizeof(arp) + sizeof(addrs)))
+			return false;
+		memcpy(&arp, eth + 1, sizeof(arp));
+		if (unlikely(ntoh16(arp.htype) != ARP_HTYPE_ETHER ||
+			     ntoh16(arp.ptype) != ETHTYPE_IP ||
+			     arp.hlen != sizeof(struct eth_addr) ||
+			     arp.plen != sizeof(uint32_t) ||
+			     (ntoh16(arp.op) != ARP_OP_REQUEST &&
+			      ntoh16(arp.op) != ARP_OP_REPLY)))
+			return false;
+		memcpy(&addrs, (const char *)(eth + 1) + sizeof(arp),
+		       sizeof(addrs));
+		dst_ip = ntoh32(addrs.target_ip);
+		break;
+	}
+	default:
+		return false;
+	}
+
+	if (unlikely(rte_hash_lookup_data(dp.ip_to_proc, &dst_ip,
+					 (void **)&p) < 0 ||
+		     p->kill || p->has_directpath))
+		return false;
+
+	hash = afxdp_flow_hash(iok_info->rss_key, data, hash_len);
+	cmd.rxcmd = RX_NET_RECV;
+	cmd.len = len;
+	cmd.csum_type = CHECKSUM_TYPE_NEEDED;
+
+	/* Only this dataplane thread handles ownership and completions. */
+	if (unlikely(!frame_move(idx, FRAME_IOKERNEL, FRAME_RUNTIME)))
+		return false;
+	ax.frames[idx].owner = p;
+	if (unlikely(!rx_send_to_runtime(p, hash, cmd.lrpc_cmd, off))) {
+		ax.frames[idx].owner = NULL;
+		frame_move(idx, FRAME_RUNTIME, FRAME_IOKERNEL);
+		return false;
+	}
+	return true;
 }
 
 bool afxdp_rx_poll(void)

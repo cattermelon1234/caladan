@@ -9,6 +9,7 @@
 #include <iokernel/queue.h>
 
 #include "defs.h"
+#include "afxdp.h"
 
 static struct rte_mbuf *free_rx_mbuf(struct thread *t, unsigned long payload)
 {
@@ -41,6 +42,14 @@ static int commands_drain_queue(struct thread *t, struct rte_mbuf **bufs, int n,
 
 		switch (cmd.txcmd) {
 		case TXCMD_NET_COMPLETE:
+			if (cfg.af_xdp) {
+				if (unlikely(!afxdp_frame_return(t->p, payload))) {
+					log_err("received invalid AF_XDP frame return");
+					goto error;
+				}
+				n_bufs++;
+				break;
+			}
 			buf = free_rx_mbuf(t, payload);
 			if (unlikely(!buf)) {
 				log_err("received invalid response");
@@ -101,6 +110,7 @@ bool commands_rx(void)
 	}
 
 	STAT_INC(COMMANDS_PULLED, n_bufs);
-	rte_pktmbuf_free_bulk(bufs, n_bufs);
+	if (!cfg.af_xdp)
+		rte_pktmbuf_free_bulk(bufs, n_bufs);
 	return n_bufs > 0;
 }

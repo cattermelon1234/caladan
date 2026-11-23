@@ -122,29 +122,27 @@ static void dataplane_loop_vfio(void)
 /*
  * The dataplane loop when AF_XDP does packet I/O instead of DPDK.
  *
- * RX only for now: packets are received and recycled but not yet delivered
- * to runtimes, so there are no frame returns (commands_rx) and no TX here.
+ * Deliver RX packets to runtimes and recycle completed frames. AF_XDP TX
+ * is not implemented yet.
  */
 static void dataplane_loop_afxdp(void)
 {
-	bool work_done;
-
 	log_info("main: core %u running AF_XDP dataplane. [Ctrl+C to quit]",
 			rte_lcore_id());
 	fflush(stdout);
 
 	while (!afxdp_stop_requested()) {
-		work_done = false;
-
 		/* handle a burst of ingress packets */
-		work_done |= afxdp_rx_poll();
+		afxdp_rx_poll();
+
+		/* return frames after runtimes have copied their packets */
+		commands_rx();
 
 		/* adjust core assignments */
 		sched_poll();
 
 		/* handle control messages */
-		if (!work_done)
-			dp_clients_rx_control_lrpcs();
+		dp_clients_rx_control_lrpcs();
 
 		afxdp_log_stats();
 		STAT_INC(LOOPS, 1);

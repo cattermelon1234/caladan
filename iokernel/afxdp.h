@@ -50,9 +50,6 @@ extern void afxdp_log_stats(void);
 extern bool afxdp_stop_requested(void);
 extern void afxdp_shutdown(void);
 
-/*
- * RX frame ownership, for returning frames from runtimes. Not wired into
- * commands.c or dp_clients.c yet (RX delivery is the next step).
- */
+/* RX frame ownership: runtime completions and client disconnect cleanup. */
 extern bool afxdp_frame_return(struct proc *p, shmptr_t off);
 extern void afxdp_reclaim_proc_frames(struct proc *p);

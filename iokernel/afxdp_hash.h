@@ -62,32 +62,34 @@ static inline uint32_t afxdp_flow_hash(const uint8_t *key, const void *frame,
 				       uint32_t len)
 {
 	const struct eth_hdr *eth = frame;
-	const struct ip_hdr *ip;
-	const uint16_t *ports;
+	struct ip_hdr ip;
+	uint16_t ports[2];
 	uint32_t ihl;
 	uint16_t sport = 0, dport = 0;
 
-	if (unlikely(len < sizeof(*eth) + sizeof(*ip)))
+	if (unlikely(len < sizeof(*eth) + sizeof(ip)))
 		return 0;
 	if (ntoh16(eth->type) != ETHTYPE_IP)
 		return 0;
 
-	ip = (const struct ip_hdr *)(eth + 1);
-	ihl = ip->header_len * sizeof(uint32_t);
-	if (unlikely(ip->version != IPVERSION || ihl < sizeof(*ip)))
+	/* Ethernet's 14-byte header does not align the IPv4 header. */
+	memcpy(&ip, eth + 1, sizeof(ip));
+	ihl = ip.header_len * sizeof(uint32_t);
+	if (unlikely(ip.version != IPVERSION || ihl < sizeof(ip) ||
+		     len < sizeof(*eth) + ihl))
 		return 0;
 
 	/* only the first fragment has ports; hash the rest on addresses */
-	if ((ip->proto == IPPROTO_TCP || ip->proto == IPPROTO_UDP) &&
-	    !(ntoh16(ip->off) & (IP_MF | IP_OFFMASK)) &&
+	if ((ip.proto == IPPROTO_TCP || ip.proto == IPPROTO_UDP) &&
+	    !(ntoh16(ip.off) & (IP_MF | IP_OFFMASK)) &&
 	    len >= sizeof(*eth) + ihl + 2 * sizeof(uint16_t)) {
 		/* TCP and UDP headers both begin with sport, dport */
-		ports = (const uint16_t *)((const uint8_t *)ip + ihl);
+		memcpy(ports, (const char *)(eth + 1) + ihl, sizeof(ports));
 		sport = ntoh16(ports[0]);
 		dport = ntoh16(ports[1]);
 	}
 
 	/* same argument order as the runtime: (remote, local) for ingress */
-	return toeplitz_hash(key, ntoh32(ip->saddr), ntoh32(ip->daddr),
+	return toeplitz_hash(key, ntoh32(ip.saddr), ntoh32(ip.daddr),
 			     sport, dport);
 }
