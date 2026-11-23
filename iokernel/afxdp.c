@@ -227,23 +227,16 @@ static void fill_refill(void)
 	xsk_ring_prod__submit(&ax.fill, n);
 }
 
-/*
- * Handles one received packet. Returns true if the frame was lent to a
- * runtime (it comes back through afxdp_frame_return()), or false if the
- * caller should recycle it now.
- *
- * The runtime reads the packet from shared UMEM and returns its offset after
- * copying it. Keep the frame out of the Fill ring until that completion.
- */
-static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
+struct afxdp_packet {
+	uint32_t dst_ip;
+	uint32_t hash_len;
+};
+
+/* Validate headers and extract the destination and packet extent for hashing. */
+static bool validate_packet_headers(const void *data, uint32_t len,
+				    struct afxdp_packet *packet)
 {
 	const struct eth_hdr *eth = data;
-	struct proc *p;
-	union rxq_cmd cmd = {0};
-	uint32_t dst_ip, hash, hash_len = len;
-
-	ax.stats.rx_packets++;
-	ax.stats.rx_bytes += len;
 
 	if (unlikely(len < sizeof(*eth)))
 		return false;
@@ -288,9 +281,9 @@ static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
 				return false;
 		}
 
-		dst_ip = ntoh32(ip.daddr);
+		packet->dst_ip = ntoh32(ip.daddr);
 		/* Ethernet padding must not be interpreted as transport ports. */
-		hash_len = sizeof(*eth) + ip_len;
+		packet->hash_len = sizeof(*eth) + ip_len;
 		break;
 	}
 	case ETHTYPE_ARP: {
@@ -309,19 +302,43 @@ static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
 			return false;
 		memcpy(&addrs, (const char *)(eth + 1) + sizeof(arp),
 		       sizeof(addrs));
-		dst_ip = ntoh32(addrs.target_ip);
+		packet->dst_ip = ntoh32(addrs.target_ip);
+		packet->hash_len = len;
 		break;
 	}
 	default:
 		return false;
 	}
+	return true;
+}
 
-	if (unlikely(rte_hash_lookup_data(dp.ip_to_proc, &dst_ip,
+/*
+ * Handles one received packet. Returns true if the frame was lent to a
+ * runtime (it comes back through afxdp_frame_return()), or false if the
+ * caller should recycle it now.
+ *
+ * The runtime reads the packet from shared UMEM and returns its offset after
+ * copying it. Keep the frame out of the Fill ring until that completion.
+ */
+static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
+{
+	struct afxdp_packet packet;
+	struct proc *p;
+	union rxq_cmd cmd = {0};
+	uint32_t hash;
+
+	ax.stats.rx_packets++;
+	ax.stats.rx_bytes += len;
+
+	if (unlikely(!validate_packet_headers(data, len, &packet)))
+		return false;
+
+	if (unlikely(rte_hash_lookup_data(dp.ip_to_proc, &packet.dst_ip,
 					 (void **)&p) < 0 ||
 		     p->kill || p->has_directpath))
 		return false;
 
-	hash = afxdp_flow_hash(iok_info->rss_key, data, hash_len);
+	hash = afxdp_flow_hash(iok_info->rss_key, data, packet.hash_len);
 	cmd.rxcmd = RX_NET_RECV;
 	cmd.len = len;
 	cmd.csum_type = CHECKSUM_TYPE_NEEDED;
