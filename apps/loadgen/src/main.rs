@@ -288,6 +288,7 @@ pub struct AppConfig {
     pub intersample_sleep: u64,
     pub do_runtime_stat: bool,
     pub live_mode: bool,
+    pub no_preload: bool,
     pub closed_bench: bool,
     pub depth: usize,
     pub do_warmup: bool,
@@ -1582,6 +1583,7 @@ impl AppConfig {
             .unwrap_or(DEFAULT_DISCARD_PCT);
         let do_runtime_stat = *matches.get_one::<bool>("runtime_stat").unwrap_or(&false);
         let live_mode = *matches.get_one::<bool>("live").unwrap_or(&false);
+        let no_preload = *matches.get_one::<bool>("no_preload").unwrap_or(&false);
         let closed_bench = *matches.get_one::<bool>("closed_bench").unwrap_or(&false);
         let depth = matches
             .get_one::<usize>("depth")
@@ -1641,6 +1643,7 @@ impl AppConfig {
             intersample_sleep,
             do_runtime_stat,
             live_mode,
+            no_preload,
             closed_bench,
             depth,
             do_warmup,
@@ -1780,7 +1783,7 @@ fn run_multistep_client(
     barrier_group.barrier()?;
 
     println!("Running with rank: {}", barrier_group.rank_and_size().0);
-    if let Protocol::Memcached(proto) = config.protocol {
+    if let (Protocol::Memcached(proto), false) = (config.protocol, config.no_preload) {
         for addr in &config.addrs {
             run_memcached_preload(
                 proto,
@@ -2044,6 +2047,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .long("live")
                 .action(clap::ArgAction::SetTrue)
                 .help("run live mode"),
+        )
+        .arg(
+            Arg::new("no_preload")
+                .long("no_preload")
+                .action(clap::ArgAction::SetTrue)
+                .help("Memcached: skip loading the keys (server already has them)"),
         )
         .arg(
             Arg::new("closed_bench")
