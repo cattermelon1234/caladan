@@ -1,0 +1,74 @@
+diff --git a/memcached.c b/memcached.c
+index d8cce78..b65d67c 100644
+--- a/memcached.c
++++ b/memcached.c
+@@ -61,6 +61,11 @@
+ #endif
+ #endif
+ 
++/* current Caladan headers may already define these */
++#undef htonl
++#undef htons
++#undef ntohl
++#undef ntohs
+ #define htonll(x) hton64(x)
+ #define htonl(x) hton32(x)
+ #define htons(x) hton16(x)
+@@ -7581,7 +7586,8 @@ static int memcached_init(void) {
+     /* daemonize if requested */
+     /* if we want to ensure our ability to dump core, don't chdir to / */
+     if (do_daemonize) {
+-        if (sigignore(SIGHUP) == -1) {
++        /* glibc deprecated sigignore() */
++        if (signal(SIGHUP, SIG_IGN) == SIG_ERR) {
+             perror("Failed to ignore SIGHUP");
+         }
+         if (daemonize(maxcore, settings.verbose) == -1) {
+diff --git a/memcached.h b/memcached.h
+index 69e0c98..54409b0 100644
+--- a/memcached.h
++++ b/memcached.h
+@@ -649,17 +649,17 @@ struct conn {
+ extern __thread PHYS_THREAD *mythr_ptr;
+ extern int memcached_perthread_init(void);
+ 
+-inline PHYS_THREAD *mythr(void)
++static inline PHYS_THREAD *mythr(void)
+ {
+     return mythr_ptr;
+ }
+ 
+-inline void STATS_LOCAL_LOCK(void)
++static inline void STATS_LOCAL_LOCK(void)
+ {
+ 	mutex_lock(&mythr()->stats.mutex);
+ }
+ 
+-inline void STATS_LOCAL_UNLOCK(void)
++static inline void STATS_LOCAL_UNLOCK(void)
+ {
+ 	mutex_unlock(&mythr()->stats.mutex);
+ }
+diff --git a/runtime.h b/runtime.h
+index 760507f..b9cb751 100644
+--- a/runtime.h
++++ b/runtime.h
+@@ -6,11 +6,17 @@
+ 
+ #include <net/ip.h>
+ 
++#include <runtime/runtime.h>
+ #include <runtime/sync.h>
+ #include <runtime/tcp.h>
+ #include <runtime/thread.h>
+ #include <runtime/timer.h>
+ #include <runtime/udp.h>
+ 
++/* older Caladan headers provided min(); current ones only MIN() */
++#ifndef min
++#define min(a, b) MIN(a, b)
++#endif
++
+ #undef assert
+ #define assert(x) BUG_ON(!(x))
+\ No newline at end of file
