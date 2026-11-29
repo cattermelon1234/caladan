@@ -225,21 +225,23 @@ static void print_usage(void)
 	printf("\tsimple: a simplified scheduler policy intended for testing\n");
 	printf("\tias: the Caladan scheduler policy (manages CPU interference)\n");
 	printf("\tnuma: an incomplete and experimental policy for NUMA architectures\n");
-	printf("options include: afxdp IFACE QUEUE copy|zc [bpfhash] (AF_XDP instead of DPDK;\n"
-	       "\tbpfhash parses and hashes packets in an XDP program)\n");
+	printf("options include: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] (AF_XDP instead\n"
+	       "\tof DPDK; bpfhash parses and hashes packets in an XDP program; rings sets\n"
+	       "\tthe Fill and RX ring size, default 4096)\n");
 }
 
 /*
- * parses "afxdp IFACE QUEUE copy|zc [bpfhash]"; returns the number of
- * arguments used
+ * parses "afxdp IFACE QUEUE copy|zc [bpfhash] [rings N]" (options in any
+ * order); returns the number of arguments used
  */
 static int parse_afxdp_args(int argc, char *argv[], int i)
 {
 	char *end;
-	unsigned long queue;
+	unsigned long queue, rings;
+	int n;
 
 	if (i + 3 >= argc) {
-		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc [bpfhash]\n");
+		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N]\n");
 		return -EINVAL;
 	}
 
@@ -266,11 +268,26 @@ static int parse_afxdp_args(int argc, char *argv[], int i)
 
 	cfg.af_xdp = true;
 
-	if (i + 4 < argc && !strcmp(argv[i + 4], "bpfhash")) {
-		afxdp_cfg.bpf_hash = true;
-		return 4;
+	for (n = 4; i + n < argc; n++) {
+		if (!strcmp(argv[i + n], "bpfhash")) {
+			afxdp_cfg.bpf_hash = true;
+		} else if (!strcmp(argv[i + n], "rings") && i + n + 1 < argc) {
+			errno = 0;
+			rings = strtoul(argv[i + n + 1], &end, 10);
+			if (errno || *end || rings < AFXDP_RING_SIZE_MIN ||
+			    rings > AFXDP_RING_SIZE_MAX || (rings & (rings - 1))) {
+				fprintf(stderr, "afxdp: rings must be a power of two "
+					"from %u to %u, not %s\n", AFXDP_RING_SIZE_MIN,
+					AFXDP_RING_SIZE_MAX, argv[i + n + 1]);
+				return -EINVAL;
+			}
+			afxdp_cfg.ring_size = rings;
+			n++;
+		} else {
+			break;
+		}
 	}
-	return 3;
+	return n - 1;
 }
 
 int main(int argc, char *argv[])

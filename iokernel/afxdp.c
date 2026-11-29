@@ -70,8 +70,7 @@ extern const char afxdp_steer_obj[], afxdp_steer_obj_end[];
 #define AFXDP_COMP_BATCH	256U
 
 BUILD_ASSERT(AFXDP_UMEM_SIZE <= INGRESS_MBUF_SHM_SIZE);
-BUILD_ASSERT(AFXDP_FILL_RING_SIZE <= AFXDP_RX_RING_SIZE);
-BUILD_ASSERT(AFXDP_FILL_RING_SIZE <= AFXDP_NR_RX_FRAMES);
+BUILD_ASSERT(AFXDP_RING_SIZE_MAX <= AFXDP_NR_RX_FRAMES);
 BUILD_ASSERT(AFXDP_NR_TX_FRAMES < AFXDP_NR_FRAMES);
 /*
  * At most AFXDP_COMP_RING_SIZE TX frames are in flight, so neither the TX
@@ -133,6 +132,7 @@ static struct {
 	int			fd;
 	void			*base;
 	int			ifindex;
+	uint32_t		ring_size;	/* Fill and RX ring entries */
 
 	/* bpfhash mode only */
 	struct bpf_object	*bpf_obj;
@@ -263,7 +263,7 @@ static void fill_refill(void)
 {
 	uint32_t n, i, pos, idx;
 
-	n = MIN(ax.nr_free, AFXDP_FILL_RING_SIZE - ax.count[FRAME_KERNEL]);
+	n = MIN(ax.nr_free, ax.ring_size - ax.count[FRAME_KERNEL]);
 	n = MIN(n, AFXDP_FILL_BATCH);
 	if (!n)
 		return;
@@ -904,14 +904,14 @@ static int load_steer_prog(void)
 static int setup_socket(void)
 {
 	const struct xsk_umem_config ucfg = {
-		.fill_size = AFXDP_FILL_RING_SIZE,
+		.fill_size = ax.ring_size,
 		.comp_size = AFXDP_COMP_RING_SIZE,
 		.frame_size = AFXDP_FRAME_SIZE,
 		.frame_headroom = 0,
 		.flags = 0,
 	};
 	const struct xsk_socket_config scfg = {
-		.rx_size = AFXDP_RX_RING_SIZE,
+		.rx_size = ax.ring_size,
 		.tx_size = AFXDP_TX_RING_SIZE,
 		/*
 		 * By default libxdp attaches its redirect program for us. With
@@ -1003,6 +1003,8 @@ int afxdp_init(void)
 		return 0;
 
 	ax.steer_stats_fd = -1;
+	ax.ring_size = afxdp_cfg.ring_size ? afxdp_cfg.ring_size :
+		       AFXDP_RING_SIZE_DEFAULT;
 	ax.ifindex = if_nametoindex(afxdp_cfg.ifname);
 	if (!ax.ifindex) {
 		log_err("afxdp: no interface named %s", afxdp_cfg.ifname);
@@ -1036,7 +1038,7 @@ int afxdp_init(void)
 	}
 
 	/* hand the kernel its first batch of receive frames */
-	while (ax.count[FRAME_KERNEL] < AFXDP_FILL_RING_SIZE)
+	while (ax.count[FRAME_KERNEL] < ax.ring_size)
 		fill_refill();
 
 	/* there is no NIC checksum offload; runtimes compute checksums */
@@ -1058,7 +1060,7 @@ int afxdp_init(void)
 		 afxdp_cfg.ifname, afxdp_cfg.queue_id,
 		 afxdp_cfg.zero_copy ? "zero-copy" : "copy",
 		 AFXDP_UMEM_SIZE >> 20, AFXDP_NR_RX_FRAMES, AFXDP_NR_TX_FRAMES,
-		 AFXDP_FRAME_SIZE, AFXDP_FILL_RING_SIZE, AFXDP_TX_RING_SIZE,
+		 AFXDP_FRAME_SIZE, ax.ring_size, AFXDP_TX_RING_SIZE,
 		 AFXDP_COMP_RING_SIZE);
 	log_info("afxdp: flow hash: %s", afxdp_cfg.bpf_hash ?
 		 "bpf (parsed and hashed by the XDP program)" : "software");
