@@ -1,7 +1,7 @@
 #!/bin/sh
 # Thin wrapper for working with the CloudLab nodes in hosts.env.
 #
-#   cl.sh run NODE CMD...     run a command on NODE (node0, node1, or a hostname)
+#   cl.sh run NODE CMD...     run a command on NODE (node0, node1, ... or a hostname)
 #   cl.sh ssh NODE            interactive shell
 #   cl.sh sync NODE           copy the repo's source (uncommitted edits too) onto
 #                             the node's checkout; keeps its builds and build/config.
@@ -20,17 +20,16 @@ env_file=$here/hosts.env
 [ -f "$env_file" ] || { echo "Copy $here/hosts.env.example to hosts.env and fill it in." >&2; exit 1; }
 . "$env_file"
 
+# nodeN -> $NODEN / $NODEN_IP from hosts.env; anything else is a hostname
 resolve() {
 	case "$1" in
-	node0) echo "$NODE0" ;;
-	node1) echo "$NODE1" ;;
+	node[0-9]*) eval "echo \"\${$(echo "$1" | tr a-z A-Z):?$1 is not set in hosts.env}\"" ;;
 	*) echo "$1" ;;
 	esac
 }
 node_ip() {
 	case "$1" in
-	node0) echo "$NODE0_IP" ;;
-	node1) echo "$NODE1_IP" ;;
+	node[0-9]*) eval "echo \"\${$(echo "$1" | tr a-z A-Z)_IP:-}\"" ;;
 	*) echo "" ;;
 	esac
 }
