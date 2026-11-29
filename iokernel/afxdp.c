@@ -8,13 +8,27 @@
  * Every UMEM frame is in exactly one state. The ledger catches a frame the
  * kernel returns twice, a runtime returning a frame it doesn't own, and leaks.
  *
- *   FREE     - on the iokernel's free list
- *   KERNEL   - on the Fill or RX ring; the kernel/NIC may write into it
- *   IOKERNEL - taken off the RX ring, being handled by the dataplane
- *   RUNTIME  - lent to a runtime, returned with TXCMD_NET_COMPLETE
- *   TX       - reserved for transmit (unused until the TX path exists)
+ * RX frames (the first AFXDP_NR_RX_FRAMES):
+ *   FREE      - on the iokernel's RX free list
+ *   KERNEL    - on the Fill or RX ring; the kernel/NIC may write into it
+ *   IOKERNEL  - taken off the RX ring, being handled by the dataplane
+ *   RUNTIME   - lent to a runtime, returned with TXCMD_NET_COMPLETE
+ *
+ * TX frames (the last AFXDP_NR_TX_FRAMES):
+ *   TX_FREE   - on the iokernel's TX free list
+ *   TX_KERNEL - on the TX or Completion ring; the kernel/NIC may read it
+ *
+ * Transmit copies each runtime packet into a TX frame, because AF_XDP can
+ * only send from the UMEM and runtime egress buffers live outside it. The
+ * copy lets the runtime's buffer be completed immediately.
  *
  * Only the dataplane thread touches the rings and the ledger.
+ *
+ * Flow hashing: by default the dataplane parses each packet and computes its
+ * Toeplitz hash in software. With the "bpfhash" option, our own XDP program
+ * (bpf/afxdp_steer.bpf.c) does both in the kernel and prepends the results
+ * to the packet (struct afxdp_meta, stripped before the runtime sees it);
+ * libxdp's default program is not loaded in that mode.
  */
 
 #include <errno.h>
@@ -23,19 +37,21 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <linux/if_link.h>
 #include <linux/if_xdp.h>
 #include <rte_hash.h>
+#include <bpf/bpf.h>
+#include <bpf/libbpf.h>
 #include <xdp/xsk.h>
 
 #include <base/log.h>
 #include <base/time.h>
-#include <net/arp.h>
-#include <net/tcp.h>
-#include <net/udp.h>
+#include <iokernel/afxdp_meta.h>
+#include <iokernel/queue.h>
 
 #include "defs.h"
 #include "afxdp.h"
@@ -43,28 +59,40 @@
 
 struct afxdp_cfg afxdp_cfg;
 
+/* the compiled XDP steering program (afxdp_steer_obj.S) */
+extern const char afxdp_steer_obj[], afxdp_steer_obj_end[];
+
 #ifndef SOL_XDP
 #define SOL_XDP 283
 #endif
 
 #define AFXDP_FILL_BATCH	256U
+#define AFXDP_COMP_BATCH	256U
 
 BUILD_ASSERT(AFXDP_UMEM_SIZE <= INGRESS_MBUF_SHM_SIZE);
 BUILD_ASSERT(AFXDP_FILL_RING_SIZE <= AFXDP_RX_RING_SIZE);
 BUILD_ASSERT(AFXDP_FILL_RING_SIZE <= AFXDP_NR_RX_FRAMES);
 BUILD_ASSERT(AFXDP_NR_TX_FRAMES < AFXDP_NR_FRAMES);
+/*
+ * At most AFXDP_COMP_RING_SIZE TX frames are in flight, so neither the TX
+ * ring nor the Completion ring can overflow.
+ */
+BUILD_ASSERT(AFXDP_COMP_RING_SIZE <= AFXDP_TX_RING_SIZE);
+BUILD_ASSERT(AFXDP_COMP_RING_SIZE <= AFXDP_NR_TX_FRAMES);
+BUILD_ASSERT(IOKERNEL_TX_BURST_SIZE <= AFXDP_COMP_RING_SIZE);
 
 enum {
 	FRAME_FREE = 0,
 	FRAME_KERNEL,
 	FRAME_IOKERNEL,
 	FRAME_RUNTIME,
-	FRAME_TX,
+	FRAME_TX_FREE,
+	FRAME_TX_KERNEL,
 	FRAME_NR_STATES,
 };
 
 static const char *const frame_state_names[] = {
-	"free", "kernel", "iokernel", "runtime", "tx",
+	"free", "kernel", "iokernel", "runtime", "tx free", "tx kernel",
 };
 
 struct afxdp_frame {
@@ -80,6 +108,19 @@ struct afxdp_stats {
 	uint64_t	bad_desc;	/* descriptor outside UMEM or its frame */
 	uint64_t	ledger_errors;	/* invalid ownership transition */
 	uint64_t	bad_returns;	/* runtime returned a frame it didn't own */
+	uint64_t	meta_invalid;	/* bpfhash: missing or corrupt metadata */
+	uint64_t	hash_mismatch;	/* bpfhash, DEBUG: BPF != software hash */
+
+	uint64_t	tx_packets;	/* submitted to the TX ring */
+	uint64_t	tx_bytes;
+	uint64_t	tx_completed;	/* reclaimed from the Completion ring */
+	uint64_t	tx_wakeups;
+	uint64_t	tx_wakeup_errors;
+	uint64_t	tx_bad_len;	/* runtime packet too short or too long */
+	uint64_t	tx_bad_comp;	/* Completion entry not an in-flight frame */
+	uint64_t	tx_compl_drops;	/* runtime completion queues were full */
+	uint64_t	loopback;	/* delivered to a runtime on this host */
+	uint64_t	loopback_drops;	/* no free RX frame for loopback */
 };
 
 static struct {
@@ -91,9 +132,17 @@ static struct {
 	struct xsk_ring_prod	tx;
 	int			fd;
 	void			*base;
+	int			ifindex;
+
+	/* bpfhash mode only */
+	struct bpf_object	*bpf_obj;
+	bool			prog_attached;
+	int			steer_stats_fd;
 
 	uint32_t		nr_free;
 	uint32_t		free_list[AFXDP_NR_RX_FRAMES];
+	uint32_t		tx_nr_free;
+	uint32_t		tx_free_list[AFXDP_NR_TX_FRAMES];
 	uint32_t		count[FRAME_NR_STATES];
 	struct afxdp_frame	frames[AFXDP_NR_FRAMES];
 
@@ -123,6 +172,18 @@ static bool frame_move(uint32_t idx, uint8_t from, uint8_t to)
 	ax.count[from]--;
 	ax.count[to]++;
 	f->state = to;
+	return true;
+}
+
+/* returns the TX frame index for a UMEM offset, or false if not one */
+static inline bool tx_frame_idx(uint64_t off, uint32_t *idx)
+{
+	uint64_t i = off / AFXDP_FRAME_SIZE;
+
+	if (unlikely(off % AFXDP_FRAME_SIZE || i < AFXDP_NR_RX_FRAMES ||
+		     i >= AFXDP_NR_FRAMES))
+		return false;
+	*idx = (uint32_t)i;
 	return true;
 }
 
@@ -183,7 +244,7 @@ void afxdp_reclaim_proc_frames(struct proc *p)
  * Ring handling
  */
 
-static void kick_kernel(void)
+static void kick_rx(void)
 {
 	ax.stats.wakeups++;
 	/* these are expected transient results per the kernel docs */
@@ -221,118 +282,25 @@ static void fill_refill(void)
 	xsk_ring_prod__submit(&ax.fill, n);
 }
 
-struct afxdp_packet {
-	uint32_t dst_ip;
-	uint32_t hash_len;
-};
-
-/* Validate headers and extract the destination and packet extent for hashing. */
-static bool validate_packet_headers(const void *data, uint32_t len,
-				    struct afxdp_packet *packet)
-{
-	const struct eth_hdr *eth = data;
-
-	if (unlikely(len < sizeof(*eth)))
-		return false;
-
-	switch (ntoh16(eth->type)) {
-	case ETHTYPE_IP: {
-		struct ip_hdr ip;
-		uint32_t ip_len, l4_len;
-		const char *l4 = (const char *)data + sizeof(*eth) + sizeof(ip);
-
-		if (unlikely(len < sizeof(*eth) + sizeof(ip)))
-			return false;
-		memcpy(&ip, eth + 1, sizeof(ip));
-		ip_len = ntoh16(ip.len);
-
-		/* Match the runtime: no IPv4 options or fragmented packets. */
-		if (unlikely(ip.version != IPVERSION ||
-			     ip.header_len * sizeof(uint32_t) != sizeof(ip) ||
-			     (ntoh16(ip.off) & (IP_MF | IP_OFFMASK)) ||
-			     ip_len < sizeof(ip) ||
-			     ip_len > len - sizeof(*eth)))
-			return false;
-
-		l4_len = ip_len - sizeof(ip);
-		if (ip.proto == IPPROTO_TCP) {
-			struct tcp_hdr tcp;
-
-			if (unlikely(l4_len < sizeof(tcp)))
-				return false;
-			memcpy(&tcp, l4, sizeof(tcp));
-			if (unlikely(tcp.off * sizeof(uint32_t) < sizeof(tcp) ||
-				     tcp.off * sizeof(uint32_t) > l4_len))
-				return false;
-		} else if (ip.proto == IPPROTO_UDP) {
-			struct udp_hdr udp;
-
-			if (unlikely(l4_len < sizeof(udp)))
-				return false;
-			memcpy(&udp, l4, sizeof(udp));
-			if (unlikely(ntoh16(udp.len) < sizeof(udp) ||
-				     ntoh16(udp.len) > l4_len))
-				return false;
-		}
-
-		packet->dst_ip = ntoh32(ip.daddr);
-		/* Ethernet padding must not be interpreted as transport ports. */
-		packet->hash_len = sizeof(*eth) + ip_len;
-		break;
-	}
-	case ETHTYPE_ARP: {
-		struct arp_hdr arp;
-		struct arp_hdr_ethip addrs;
-
-		if (unlikely(len < sizeof(*eth) + sizeof(arp) + sizeof(addrs)))
-			return false;
-		memcpy(&arp, eth + 1, sizeof(arp));
-		if (unlikely(ntoh16(arp.htype) != ARP_HTYPE_ETHER ||
-			     ntoh16(arp.ptype) != ETHTYPE_IP ||
-			     arp.hlen != sizeof(struct eth_addr) ||
-			     arp.plen != sizeof(uint32_t) ||
-			     (ntoh16(arp.op) != ARP_OP_REQUEST &&
-			      ntoh16(arp.op) != ARP_OP_REPLY)))
-			return false;
-		memcpy(&addrs, (const char *)(eth + 1) + sizeof(arp),
-		       sizeof(addrs));
-		packet->dst_ip = ntoh32(addrs.target_ip);
-		packet->hash_len = len;
-		break;
-	}
-	default:
-		return false;
-	}
-	return true;
-}
-
 /*
- * Handles one received packet. Returns true if the frame was lent to a
- * runtime (it comes back through afxdp_frame_return()), or false if the
- * caller should recycle it now.
+ * Lends a received frame to the runtime that owns @dst_ip. Returns true if
+ * the frame was lent (it comes back through afxdp_frame_return()), or false
+ * if the caller should recycle it now.
  *
  * The runtime reads the packet from shared UMEM and returns its offset after
  * copying it. Keep the frame out of the Fill ring until that completion.
  */
-static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
+static bool rx_deliver(uint32_t idx, uint64_t off, uint32_t len,
+		       uint32_t dst_ip, uint32_t hash)
 {
-	struct afxdp_packet packet;
 	struct proc *p;
 	union rxq_cmd cmd = {0};
-	uint32_t hash;
 
-	ax.stats.rx_packets++;
-	ax.stats.rx_bytes += len;
-
-	if (unlikely(!validate_packet_headers(data, len, &packet)))
-		return false;
-
-	if (unlikely(rte_hash_lookup_data(dp.ip_to_proc, &packet.dst_ip,
+	if (unlikely(rte_hash_lookup_data(dp.ip_to_proc, &dst_ip,
 					 (void **)&p) < 0 ||
 		     p->kill || p->has_directpath))
 		return false;
 
-	hash = afxdp_flow_hash(iok_info->rss_key, data, packet.hash_len);
 	cmd.rxcmd = RX_NET_RECV;
 	cmd.len = len;
 	cmd.csum_type = CHECKSUM_TYPE_NEEDED;
@@ -349,11 +317,92 @@ static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
 	return true;
 }
 
+/*
+ * Handles one received packet by parsing and hashing it in software. Used
+ * for every packet by default, and for loopback packets in bpfhash mode
+ * (they never pass through the XDP program).
+ */
+static bool rx_one(uint32_t idx, uint64_t off, const void *data, uint32_t len)
+{
+	struct afxdp_packet packet;
+	uint32_t hash;
+
+	ax.stats.rx_packets++;
+	ax.stats.rx_bytes += len;
+
+	if (unlikely(!afxdp_validate_headers(data, len, &packet)))
+		return false;
+
+	hash = afxdp_flow_hash(iok_info->rss_key, data, packet.hash_len);
+	return rx_deliver(idx, off, len, packet.dst_ip, hash);
+}
+
+/*
+ * Handles one received packet in bpfhash mode: the XDP program already
+ * validated it and computed its hash, and put them in a struct afxdp_meta
+ * at the start of the descriptor, ahead of the Ethernet header. The runtime
+ * is given only the packet after it.
+ */
+static bool rx_one_meta(uint32_t idx, uint64_t off, const void *data,
+			uint32_t len)
+{
+	struct afxdp_meta meta;
+
+	ax.stats.rx_packets++;
+
+	if (unlikely(len < sizeof(meta))) {
+		ax.stats.meta_invalid++;
+		return false;
+	}
+	memcpy(&meta, data, sizeof(meta));
+	if (unlikely(meta.magic != AFXDP_META_MAGIC)) {
+		ax.stats.meta_invalid++;
+		log_err_ratelimited("afxdp: RX frame %u has no XDP metadata", idx);
+		return false;
+	}
+
+	/* the frame is still found from any offset inside it (rx_frame_idx) */
+	data = (const char *)data + sizeof(meta);
+	off += sizeof(meta);
+	len -= sizeof(meta);
+	ax.stats.rx_bytes += len;
+
+	if (unlikely(!meta.valid || !len))
+		return false;
+
+#ifdef DEBUG
+	{
+		struct afxdp_packet packet;
+		uint32_t hash;
+
+		if (!afxdp_validate_headers(data, len, &packet)) {
+			ax.stats.hash_mismatch++;
+			log_err_ratelimited("afxdp: XDP accepted a packet the "
+					    "software checks reject");
+		} else {
+			hash = afxdp_flow_hash(iok_info->rss_key, data,
+					       packet.hash_len);
+			if (hash != meta.hash || packet.dst_ip != meta.dst_ip) {
+				ax.stats.hash_mismatch++;
+				log_err_ratelimited("afxdp: XDP hash %#x dst %#x, "
+						    "software hash %#x dst %#x",
+						    meta.hash, meta.dst_ip, hash,
+						    packet.dst_ip);
+			}
+		}
+	}
+#endif
+
+	return rx_deliver(idx, off, len, meta.dst_ip, meta.hash);
+}
+
 bool afxdp_rx_poll(void)
 {
 	const struct xdp_desc *desc;
 	uint32_t pos, n, i, idx, len;
 	uint64_t off;
+	const void *data;
+	bool delivered;
 
 	n = xsk_ring_cons__peek(&ax.rx, IOKERNEL_RX_BURST_SIZE, &pos);
 
@@ -381,7 +430,11 @@ bool afxdp_rx_poll(void)
 			continue;
 		}
 
-		if (!rx_one(idx, off, xsk_umem__get_data(ax.base, off), len))
+		data = xsk_umem__get_data(ax.base, off);
+		delivered = afxdp_cfg.bpf_hash ?
+			rx_one_meta(idx, off, data, len) :
+			rx_one(idx, off, data, len);
+		if (!delivered)
 			frame_recycle(idx);
 	}
 
@@ -390,10 +443,211 @@ bool afxdp_rx_poll(void)
 
 	fill_refill();
 	if (!n && xsk_ring_prod__needs_wakeup(&ax.fill))
-		kick_kernel();
+		kick_rx();
 
 	STAT_INC(RX_PULLED, n);
 	return n > 0;
+}
+
+/*
+ * Transmit
+ */
+
+/* the kernel only sends TX ring entries when asked (XDP_USE_NEED_WAKEUP) */
+static void kick_tx(void)
+{
+	ax.stats.tx_wakeups++;
+	/* these are expected transient results per the kernel docs */
+	if (sendto(ax.fd, NULL, 0, MSG_DONTWAIT, NULL, 0) < 0 &&
+	    errno != EBUSY && errno != EAGAIN && errno != ENOBUFS &&
+	    errno != ENETDOWN)
+		ax.stats.tx_wakeup_errors++;
+}
+
+/* moves frames the NIC has finished sending back to the TX free list */
+static uint32_t tx_reclaim(void)
+{
+	uint32_t pos, n, i, idx;
+	uint64_t off;
+
+	n = xsk_ring_cons__peek(&ax.comp, AFXDP_COMP_BATCH, &pos);
+	for (i = 0; i < n; i++) {
+		off = *xsk_ring_cons__comp_addr(&ax.comp, pos + i);
+		if (unlikely(!tx_frame_idx(off, &idx))) {
+			ax.stats.tx_bad_comp++;
+			log_err_ratelimited("afxdp: Completion entry %#" PRIx64
+					    " is not a TX frame", off);
+			continue;
+		}
+		if (unlikely(!frame_move(idx, FRAME_TX_KERNEL, FRAME_TX_FREE))) {
+			ax.stats.tx_bad_comp++;
+			continue;
+		}
+		ax.tx_free_list[ax.tx_nr_free++] = idx;
+	}
+
+	if (n)
+		xsk_ring_cons__release(&ax.comp, n);
+	ax.stats.tx_completed += n;
+	return n;
+}
+
+/*
+ * Delivers a packet from one runtime to another on this host. The NIC would
+ * not send it back to us, so copy it into a free RX frame and take the normal
+ * receive path, which validates it and routes it by destination IP.
+ */
+static void tx_loopback(const void *data, uint32_t len)
+{
+	uint32_t idx;
+	uint64_t off;
+
+	if (unlikely(!ax.nr_free)) {
+		ax.stats.loopback_drops++;
+		return;
+	}
+
+	idx = ax.free_list[--ax.nr_free];
+	if (unlikely(!frame_move(idx, FRAME_FREE, FRAME_IOKERNEL)))
+		return;
+
+	off = (uint64_t)idx * AFXDP_FRAME_SIZE;
+	memcpy(xsk_umem__get_data(ax.base, off), data, len);
+	ax.stats.loopback++;
+
+	if (!rx_one(idx, off, xsk_umem__get_data(ax.base, off), len))
+		frame_recycle(idx);
+}
+
+/*
+ * Handles one packet from a runtime: copies it into a TX frame (and/or loops
+ * it back to a local runtime), then completes the runtime's buffer. The
+ * caller guarantees a free TX frame. Returns false if the runtime was
+ * removed for passing a bad buffer.
+ */
+static bool tx_one(struct thread *t, union txpkt_xmit_cmd cmd,
+		   unsigned long payload, struct xdp_desc *descs, uint32_t *n_desc)
+{
+	struct proc *p = t->p;
+	shmptr_t shm = ptr_from_txpkt_payload(payload);
+	const void *buf;
+	bool to_wire = true;
+	uint32_t idx;
+	uint64_t off;
+
+	assert(cmd.txcmd == TXPKT_NET_XMIT);
+
+	buf = shmptr_to_ptr(&p->region, shm, cmd.len);
+	if (unlikely(!buf)) {
+		log_warn("afxdp: bad tx packet pointer");
+		p->dataplane_error = true;
+		dp_clients_remove_client(p);
+		return false;
+	}
+
+	if (unlikely(cmd.len < sizeof(struct eth_hdr) ||
+		     cmd.len > AFXDP_FRAME_SIZE)) {
+		ax.stats.tx_bad_len++;
+		log_warn_ratelimited("afxdp: dropping %u-byte TX packet",
+				     (unsigned int)cmd.len);
+		goto complete;
+	}
+
+	/* same policy as the DPDK path (tx_burst()) */
+	if (dp.loopback_en &&
+	    (cmd.olflags & (TXFLAG_LOCAL | TXFLAG_BROADCAST))) {
+		tx_loopback(buf, cmd.len);
+		to_wire = (cmd.olflags & TXFLAG_BROADCAST) != 0;
+	}
+
+	if (to_wire) {
+		idx = ax.tx_free_list[--ax.tx_nr_free];
+		WARN_ON(!frame_move(idx, FRAME_TX_FREE, FRAME_TX_KERNEL));
+		off = (uint64_t)idx * AFXDP_FRAME_SIZE;
+		memcpy(xsk_umem__get_data(ax.base, off), buf, cmd.len);
+
+		descs[*n_desc].addr = off;
+		descs[*n_desc].len = cmd.len;
+		descs[*n_desc].options = 0;
+		(*n_desc)++;
+	}
+
+complete:
+	/* the bytes are copied, so the runtime can reuse its buffer now */
+	if (likely(!p->kill) &&
+	    unlikely(!tx_send_completion_data(p, t, shm)))
+		ax.stats.tx_compl_drops++;
+	return true;
+}
+
+/* puts copied packets on the TX ring */
+static void tx_submit(const struct xdp_desc *descs, uint32_t n)
+{
+	uint32_t pos, i, idx;
+
+	if (!n)
+		return;
+
+	/* in-flight frames are capped at the ring size; this can't fail */
+	if (unlikely(xsk_ring_prod__reserve(&ax.tx, n, &pos) != n)) {
+		log_warn_ratelimited("afxdp: unexpected TX ring reservation failure");
+		for (i = 0; i < n; i++) {
+			idx = descs[i].addr / AFXDP_FRAME_SIZE;
+			if (frame_move(idx, FRAME_TX_KERNEL, FRAME_TX_FREE))
+				ax.tx_free_list[ax.tx_nr_free++] = idx;
+		}
+		return;
+	}
+
+	for (i = 0; i < n; i++) {
+		*xsk_ring_prod__tx_desc(&ax.tx, pos + i) = descs[i];
+		ax.stats.tx_bytes += descs[i].len;
+	}
+	xsk_ring_prod__submit(&ax.tx, n);
+	ax.stats.tx_packets += n;
+}
+
+bool afxdp_tx_poll(void)
+{
+	static unsigned int pos;
+	struct xdp_desc descs[IOKERNEL_TX_BURST_SIZE];
+	union txpkt_xmit_cmd cmd;
+	unsigned long payload;
+	uint32_t budget, n_desc = 0, n_pulled = 0, i;
+	struct thread *t;
+	bool work_done;
+
+	work_done = tx_reclaim() > 0;
+
+	budget = MIN(IOKERNEL_TX_BURST_SIZE, ax.tx_nr_free);
+	budget = MIN(budget, AFXDP_COMP_RING_SIZE - ax.count[FRAME_TX_KERNEL]);
+
+	/* poll each kthread in turn, like tx_burst() */
+	for (i = 0; i < nrts && n_pulled < budget; i++) {
+		if (++pos >= nrts)
+			pos = 0;
+		t = ts[pos];
+
+		while (n_pulled < budget) {
+			if (!lrpc_recv(&t->txpktq, &cmd.lrpc_cmd, &payload))
+				break;
+			n_pulled++;
+			if (!tx_one(t, cmd, payload, descs, &n_desc))
+				break;	/* t's runtime was removed */
+		}
+	}
+	STAT_INC(TX_PULLED, n_pulled);
+
+	tx_submit(descs, n_desc);
+
+	/*
+	 * Kick while anything is in flight, not only after a submit: copy
+	 * mode sends a limited batch per syscall and leaves the rest queued.
+	 */
+	if (ax.count[FRAME_TX_KERNEL] && xsk_ring_prod__needs_wakeup(&ax.tx))
+		kick_tx();
+
+	return work_done || n_pulled > 0;
 }
 
 /*
@@ -421,6 +675,34 @@ static void log_counts(const char *prefix)
 		 ax.stats.bad_returns, (uint64_t)ks.rx_dropped,
 		 (uint64_t)ks.rx_ring_full,
 		 (uint64_t)ks.rx_fill_ring_empty_descs);
+	log_info("afxdp: %s tx=%" PRIu64 " bytes=%" PRIu64
+		 " completed=%" PRIu64 " frames tx_free=%u tx_kernel=%u"
+		 " | tx_wakeups=%" PRIu64 " tx_wakeup_errors=%" PRIu64
+		 " bad_len=%" PRIu64 " bad_comp=%" PRIu64
+		 " compl_drops=%" PRIu64 " loopback=%" PRIu64
+		 " loopback_drops=%" PRIu64
+		 " | kernel tx_invalid=%" PRIu64 " tx_ring_empty=%" PRIu64,
+		 prefix, ax.stats.tx_packets, ax.stats.tx_bytes,
+		 ax.stats.tx_completed, ax.count[FRAME_TX_FREE],
+		 ax.count[FRAME_TX_KERNEL], ax.stats.tx_wakeups,
+		 ax.stats.tx_wakeup_errors, ax.stats.tx_bad_len,
+		 ax.stats.tx_bad_comp, ax.stats.tx_compl_drops,
+		 ax.stats.loopback, ax.stats.loopback_drops,
+		 (uint64_t)ks.tx_invalid_descs,
+		 (uint64_t)ks.tx_ring_empty_descs);
+
+	if (afxdp_cfg.bpf_hash) {
+		struct afxdp_steer_stats bs = {0};
+		uint32_t key = 0;
+
+		if (ax.steer_stats_fd >= 0)
+			bpf_map_lookup_elem(ax.steer_stats_fd, &key, &bs);
+		log_info("afxdp: %s bpfhash meta_invalid=%" PRIu64
+			 " hash_mismatch=%" PRIu64
+			 " | xdp meta_fail=%" PRIu64, prefix,
+			 ax.stats.meta_invalid, ax.stats.hash_mismatch,
+			 (uint64_t)bs.meta_fail);
+	}
 }
 
 /* logs once a second while counters are changing */
@@ -459,9 +741,24 @@ static void afxdp_teardown(void)
 {
 	int ret;
 
+	/* bpfhash: detach our program; libxdp only manages its own */
+	if (ax.prog_attached) {
+		ret = bpf_xdp_detach(ax.ifindex, XDP_FLAGS_DRV_MODE, NULL);
+		if (ret)
+			log_err("afxdp: failed to detach XDP program: %s",
+				strerror(-ret));
+		ax.prog_attached = false;
+	}
+	if (ax.bpf_obj) {
+		bpf_object__close(ax.bpf_obj);
+		ax.bpf_obj = NULL;
+		ax.steer_stats_fd = -1;
+	}
+
 	/*
-	 * Deleting the socket removes it from the XSKMAP and detaches the XDP
-	 * program libxdp loaded for it. It must go before the UMEM.
+	 * Deleting the socket removes it from the XSKMAP and, by default,
+	 * detaches the XDP program libxdp loaded for it. It must go before the
+	 * UMEM.
 	 */
 	if (ax.xsk) {
 		xsk_socket__delete(ax.xsk);
@@ -518,9 +815,90 @@ static void init_frames(void)
 	}
 	ax.count[FRAME_FREE] = AFXDP_NR_RX_FRAMES;
 
-	for (idx = AFXDP_NR_RX_FRAMES; idx < AFXDP_NR_FRAMES; idx++)
-		ax.frames[idx].state = FRAME_TX;
-	ax.count[FRAME_TX] = AFXDP_NR_TX_FRAMES;
+	ax.tx_nr_free = 0;
+	for (idx = AFXDP_NR_FRAMES; idx-- > AFXDP_NR_RX_FRAMES;) {
+		ax.frames[idx].state = FRAME_TX_FREE;
+		ax.frames[idx].owner = NULL;
+		ax.tx_free_list[ax.tx_nr_free++] = idx;
+	}
+	ax.count[FRAME_TX_FREE] = AFXDP_NR_TX_FRAMES;
+}
+
+/*
+ * bpfhash: loads the embedded XDP program, fills its hash table, attaches it
+ * in native mode, and points its XSKMAP entry at our socket. Packets that
+ * arrive before the XSKMAP update simply go to the kernel stack.
+ */
+static int load_steer_prog(void)
+{
+	struct afxdp_hash_tbl *tbl;
+	struct bpf_program *prog;
+	uint32_t key = 0;
+	int ret, map_fd;
+
+	ax.bpf_obj = bpf_object__open_mem(afxdp_steer_obj,
+					  afxdp_steer_obj_end - afxdp_steer_obj,
+					  NULL);
+	if (!ax.bpf_obj) {
+		ret = -errno;
+		log_err("afxdp: failed to open XDP program: %s", strerror(-ret));
+		return ret;
+	}
+
+	ret = bpf_object__load(ax.bpf_obj);
+	if (ret) {
+		log_err("afxdp: failed to load XDP program (verifier log above): %s",
+			strerror(-ret));
+		return ret;
+	}
+
+	prog = bpf_object__find_program_by_name(ax.bpf_obj, "afxdp_steer");
+	map_fd = bpf_object__find_map_fd_by_name(ax.bpf_obj, "hash_tbl");
+	ax.steer_stats_fd = bpf_object__find_map_fd_by_name(ax.bpf_obj,
+							    "steer_stats");
+	if (!prog || map_fd < 0 || ax.steer_stats_fd < 0) {
+		log_err("afxdp: XDP program is missing its program or maps");
+		return -ENOENT;
+	}
+
+	tbl = malloc(sizeof(*tbl));
+	if (!tbl)
+		return -ENOMEM;
+	ret = afxdp_build_hash_tbl(tbl, iok_info->rss_key);
+	if (ret)
+		log_err("afxdp: hash table self-check failed");
+	else if (bpf_map_update_elem(map_fd, &key, tbl, BPF_ANY))
+		ret = -errno;
+	free(tbl);
+	if (ret) {
+		log_err("afxdp: failed to set up the XDP hash table: %s",
+			strerror(-ret));
+		return ret;
+	}
+
+	ret = bpf_xdp_attach(ax.ifindex, bpf_program__fd(prog),
+			     XDP_FLAGS_DRV_MODE | XDP_FLAGS_UPDATE_IF_NOEXIST,
+			     NULL);
+	if (ret) {
+		log_err("afxdp: failed to attach XDP program to %s: %s "
+			"(is another XDP program attached?)", afxdp_cfg.ifname,
+			strerror(-ret));
+		return ret;
+	}
+	ax.prog_attached = true;
+
+	map_fd = bpf_object__find_map_fd_by_name(ax.bpf_obj, "xsks_map");
+	if (map_fd < 0) {
+		log_err("afxdp: XDP program has no xsks_map");
+		return -ENOENT;
+	}
+	ret = xsk_socket__update_xskmap(ax.xsk, map_fd);
+	if (ret) {
+		log_err("afxdp: failed to add the socket to the XSKMAP: %s",
+			strerror(-ret));
+		return ret;
+	}
+	return 0;
 }
 
 static int setup_socket(void)
@@ -535,8 +913,12 @@ static int setup_socket(void)
 	const struct xsk_socket_config scfg = {
 		.rx_size = AFXDP_RX_RING_SIZE,
 		.tx_size = AFXDP_TX_RING_SIZE,
-		/* libxdp attaches its default redirect program for us */
-		.libxdp_flags = 0,
+		/*
+		 * By default libxdp attaches its redirect program for us. With
+		 * bpfhash, load_steer_prog() attaches ours instead.
+		 */
+		.libxdp_flags = afxdp_cfg.bpf_hash ?
+			XSK_LIBXDP_FLAGS__INHIBIT_PROG_LOAD : 0,
 		/* native (driver) mode only; no fallback to generic XDP */
 		.xdp_flags = XDP_FLAGS_DRV_MODE,
 		.bind_flags = XDP_USE_NEED_WAKEUP |
@@ -572,7 +954,44 @@ static int setup_socket(void)
 	}
 	ax.fd = xsk_socket__fd(ax.xsk);
 
-	return verify_mode();
+	ret = verify_mode();
+	if (ret)
+		return ret;
+
+	return afxdp_cfg.bpf_hash ? load_steer_prog() : 0;
+}
+
+/*
+ * Runtimes take their MAC address from iok_info. Like the DPDK path
+ * (dpdk_port_init()), give them the NIC's, so the NIC's unicast filter
+ * accepts their traffic without promiscuous mode.
+ */
+static int publish_host_mac(void)
+{
+	struct ifreq ifr = {0};
+	const uint8_t *m;
+	int fd, ret = 0;
+
+	fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0)
+		return -errno;
+	strncpy(ifr.ifr_name, afxdp_cfg.ifname, IFNAMSIZ - 1);
+	if (ioctl(fd, SIOCGIFHWADDR, &ifr) < 0)
+		ret = -errno;
+	close(fd);
+	if (ret) {
+		log_err("afxdp: can't read the MAC address of %s: %s",
+			afxdp_cfg.ifname, strerror(-ret));
+		return ret;
+	}
+
+	BUILD_ASSERT(sizeof(iok_info->host_mac) <= sizeof(ifr.ifr_hwaddr.sa_data));
+	memcpy(&iok_info->host_mac, ifr.ifr_hwaddr.sa_data,
+	       sizeof(iok_info->host_mac));
+	m = (const uint8_t *)ifr.ifr_hwaddr.sa_data;
+	log_info("afxdp: runtime MAC %02x:%02x:%02x:%02x:%02x:%02x (from %s)",
+		 m[0], m[1], m[2], m[3], m[4], m[5], afxdp_cfg.ifname);
+	return 0;
 }
 
 int afxdp_init(void)
@@ -583,10 +1002,22 @@ int afxdp_init(void)
 	if (!cfg.af_xdp)
 		return 0;
 
-	if (!if_nametoindex(afxdp_cfg.ifname)) {
+	ax.steer_stats_fd = -1;
+	ax.ifindex = if_nametoindex(afxdp_cfg.ifname);
+	if (!ax.ifindex) {
 		log_err("afxdp: no interface named %s", afxdp_cfg.ifname);
 		return -ENODEV;
 	}
+
+	ret = publish_host_mac();
+	if (ret)
+		return ret;
+
+	/*
+	 * Software flow hash key; runtimes read it when they attach, and
+	 * bpfhash builds the XDP program's table from it.
+	 */
+	afxdp_publish_rss_key(iok_info);
 
 	/* the UMEM is the start of the shared ingress region (control_init) */
 	ax.base = dp.ingress_mbuf_region.base;
@@ -608,11 +1039,11 @@ int afxdp_init(void)
 	while (ax.count[FRAME_KERNEL] < AFXDP_FILL_RING_SIZE)
 		fill_refill();
 
-	/* software flow hash key; runtimes read it when they attach */
-	afxdp_publish_rss_key(iok_info);
-
 	/* there is no NIC checksum offload; runtimes compute checksums */
 	cfg.tx_offloads_disabled = iok_info->no_tx_offloads = true;
+
+	/* the NIC won't hairpin, so afxdp_tx_poll() loops local packets back */
+	cfg.allow_loopback = true;
 
 	dp.dataplane_mode = IOK_NET_MODE_AF_XDP;
 
@@ -623,10 +1054,13 @@ int afxdp_init(void)
 	sigaction(SIGTERM, &sa, NULL);
 
 	log_info("afxdp: %s queue %u, %s mode, UMEM %zu MiB (%u RX + %u TX "
-		 "frames of %u bytes), Fill/RX rings %u",
+		 "frames of %u bytes), Fill/RX rings %u, TX/Completion rings %u/%u",
 		 afxdp_cfg.ifname, afxdp_cfg.queue_id,
 		 afxdp_cfg.zero_copy ? "zero-copy" : "copy",
 		 AFXDP_UMEM_SIZE >> 20, AFXDP_NR_RX_FRAMES, AFXDP_NR_TX_FRAMES,
-		 AFXDP_FRAME_SIZE, AFXDP_FILL_RING_SIZE);
+		 AFXDP_FRAME_SIZE, AFXDP_FILL_RING_SIZE, AFXDP_TX_RING_SIZE,
+		 AFXDP_COMP_RING_SIZE);
+	log_info("afxdp: flow hash: %s", afxdp_cfg.bpf_hash ?
+		 "bpf (parsed and hashed by the XDP program)" : "software");
 	return 0;
 }

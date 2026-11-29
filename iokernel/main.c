@@ -122,27 +122,36 @@ static void dataplane_loop_vfio(void)
 /*
  * The dataplane loop when AF_XDP does packet I/O instead of DPDK.
  *
- * Deliver RX packets to runtimes and recycle completed frames. AF_XDP TX
- * is not implemented yet.
+ * Mirrors dataplane_loop(): deliver RX packets to runtimes, send their TX
+ * packets, and recycle frames the runtimes have finished with.
  */
 static void dataplane_loop_afxdp(void)
 {
+	bool work_done;
+
 	log_info("main: core %u running AF_XDP dataplane. [Ctrl+C to quit]",
 			rte_lcore_id());
 	fflush(stdout);
 
 	while (!afxdp_stop_requested()) {
 		/* handle a burst of ingress packets */
-		afxdp_rx_poll();
-
-		/* return frames after runtimes have copied their packets */
-		commands_rx();
+		work_done = afxdp_rx_poll();
 
 		/* adjust core assignments */
 		sched_poll();
 
+		/* drain overflow completion queues */
+		work_done |= tx_drain_completions();
+
+		/* send a burst of egress packets */
+		work_done |= afxdp_tx_poll();
+
+		/* return frames after runtimes have copied their packets */
+		work_done |= commands_rx();
+
 		/* handle control messages */
-		dp_clients_rx_control_lrpcs();
+		if (!work_done)
+			dp_clients_rx_control_lrpcs();
 
 		afxdp_log_stats();
 		STAT_INC(LOOPS, 1);
@@ -216,17 +225,21 @@ static void print_usage(void)
 	printf("\tsimple: a simplified scheduler policy intended for testing\n");
 	printf("\tias: the Caladan scheduler policy (manages CPU interference)\n");
 	printf("\tnuma: an incomplete and experimental policy for NUMA architectures\n");
-	printf("options include: afxdp IFACE QUEUE copy|zc (AF_XDP instead of DPDK)\n");
+	printf("options include: afxdp IFACE QUEUE copy|zc [bpfhash] (AF_XDP instead of DPDK;\n"
+	       "\tbpfhash parses and hashes packets in an XDP program)\n");
 }
 
-/* parses "afxdp IFACE QUEUE copy|zc"; returns the number of arguments used */
+/*
+ * parses "afxdp IFACE QUEUE copy|zc [bpfhash]"; returns the number of
+ * arguments used
+ */
 static int parse_afxdp_args(int argc, char *argv[], int i)
 {
 	char *end;
 	unsigned long queue;
 
 	if (i + 3 >= argc) {
-		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc\n");
+		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc [bpfhash]\n");
 		return -EINVAL;
 	}
 
@@ -252,6 +265,11 @@ static int parse_afxdp_args(int argc, char *argv[], int i)
 	}
 
 	cfg.af_xdp = true;
+
+	if (i + 4 < argc && !strcmp(argv[i + 4], "bpfhash")) {
+		afxdp_cfg.bpf_hash = true;
+		return 4;
+	}
 	return 3;
 }
 

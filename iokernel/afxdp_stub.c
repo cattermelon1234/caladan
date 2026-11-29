@@ -19,6 +19,11 @@ bool afxdp_rx_poll(void)
 	return false;
 }
 
+bool afxdp_tx_poll(void)
+{
+	return false;
+}
+
 void afxdp_log_stats(void)
 {
 }

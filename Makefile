@@ -24,10 +24,11 @@ iokernel_src = $(filter-out $(afxdp_src), \
 	$(wildcard iokernel/*.c) $(wildcard iokernel/directpath/*.c))
 ifeq ($(CONFIG_AF_XDP),y)
 iokernel_src += iokernel/afxdp.c
+iokernel_asm = iokernel/afxdp_steer_obj.S
 else
 iokernel_src += iokernel/afxdp_stub.c
 endif
-iokernel_obj = $(iokernel_src:.c=.o)
+iokernel_obj = $(iokernel_src:.c=.o) $(iokernel_asm:.S=.o)
 
 # runtime - a user-level threading and networking library
 runtime_src = $(wildcard runtime/*.c) $(wildcard runtime/net/*.c)
@@ -49,10 +50,18 @@ PCM_LIBS = -lm -lstdc++
 # dpdk libs
 DPDK_LIBS=$(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --libs --static libdpdk)
 
-# AF_XDP backend libs (libxdp bundles the libbpf it needs)
+# AF_XDP backend libs (libbpf too: the bpfhash option loads its own program)
 ifeq ($(CONFIG_AF_XDP),y)
-AF_XDP_LIBS = $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --libs libxdp)
-$(iokernel_obj): INC += $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --cflags libxdp)
+AF_XDP_LIBS = $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --libs libxdp libbpf)
+$(iokernel_obj): INC += $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --cflags libxdp libbpf)
+
+# the XDP steering program for the bpfhash option, embedded in iokerneld
+AFXDP_BPF_OBJ = iokernel/bpf/afxdp_steer.bpf.o
+BPF_CLANG ?= clang
+BPF_CFLAGS = -O2 -g -Wall -target bpf -I$(ROOT_PATH)/inc \
+	-I/usr/include/$(shell uname -m)-linux-gnu \
+	$(shell PKG_CONFIG_PATH=$(PKG_CONFIG_PATH) pkg-config --cflags libbpf)
+
 endif
 
 # must be first
@@ -84,9 +93,18 @@ shim:
 
 .PHONY: shim
 
+# AF_XDP steering program (bpfhash option)
+ifeq ($(CONFIG_AF_XDP),y)
+$(AFXDP_BPF_OBJ): iokernel/bpf/afxdp_steer.bpf.c inc/iokernel/afxdp_meta.h \
+		  build/config Makefile
+	$(BPF_CLANG) $(BPF_CFLAGS) -c $< -o $@
+
+iokernel/afxdp_steer_obj.o: $(AFXDP_BPF_OBJ)
+endif
+
 # general build rules for all targets
 src = $(base_src) $(net_src) $(runtime_src) $(iokernel_src) $(test_src)
-asm = $(runtime_asm) $(base_asm)
+asm = $(runtime_asm) $(base_asm) $(iokernel_asm)
 obj = $(src:.c=.o) $(asm:.S=.o)
 dep = $(obj:.o=.d)
 
@@ -116,5 +134,7 @@ submodules-clean:
 .PHONY: clean
 clean:
 	rm -f $(obj) $(dep) libbase.a libnet.a libruntime.a \
-	$(afxdp_src:.c=.o) $(afxdp_src:.c=.d) iokerneld $(test_targets)
+	$(afxdp_src:.c=.o) $(afxdp_src:.c=.d) iokernel/afxdp_steer_obj.o \
+	iokernel/afxdp_steer_obj.d iokernel/bpf/afxdp_steer.bpf.o \
+	iokerneld $(test_targets)
 	$(MAKE) -C shim/ clean
