@@ -127,10 +127,14 @@ COMMON = f"""
 C=$HOME/caladan-current; B=$HOME/bench; IF={IFACE}
 mkdir -p $B
 stop_all() {{
-	pkill -x loadgen; pkill -x memcached; pkill -x stress_shm
+	pkill -x loadgen; pkill -x memcached; pkill -x stress_shm; pkill -x stress_gc
+	# 16 characters, too long for -x (comm is cut to 15); [s] keeps the
+	# pattern from matching sudo's own command line
+	sudo pkill -f 'apps/netbench/[s]tress_shm_query'
 	sudo pkill -INT -x iokerneld
 	for i in $(seq 20); do pgrep -x iokerneld >/dev/null || break; sleep 0.5; done
 	sudo pkill -9 -x iokerneld; pkill -9 -x memcached; pkill -9 -x stress_shm
+	pkill -9 -x stress_gc
 	pkill -9 -x loadgen
 	sleep 1
 	true

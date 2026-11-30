@@ -100,6 +100,18 @@ int main(int argc, char *argv[]) {
   ret = base_init_thread();
   if (ret) return ret;
 
+  // samples are timestamped with rdtsc; this line maps them to wall-clock
+  // time (unix ns at the given tsc) for lining them up with other logs.
+  // Line-buffered so the samples survive the process being killed.
+  setvbuf(stdout, NULL, _IOLBF, 0);
+  {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    printf("clock %lu %lu %d\n",
+           (unsigned long)ts.tv_sec * 1000000000ul + ts.tv_nsec, rdtsc(),
+           cycles_per_us);
+  }
+
   std::vector<ShmMonitor> shms;
   MemBwMonitor mem;
   for (int i = 1; i < argc; i++) {

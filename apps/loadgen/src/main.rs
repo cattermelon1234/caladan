@@ -70,6 +70,11 @@ const MAX_CATCH_UP_TIME_MICROS: Duration = Duration::from_micros(5);
 const MIN_TIMER_SLEEP_MICROS: Duration = Duration::from_micros(5);
 const SCHEDULE_ADHERANCE_THRESH_LOW: f64 = 99.9;
 const SCHEDULE_ADHERANCE_THRESH_HIGH: f64 = 95.0;
+const DEFAULT_WINDOW_US: u64 = 20_000;
+
+/// Width of a latency window in `--output windows` mode (set once from
+/// --window_us before any schedule runs).
+static WINDOW_US: AtomicU64 = AtomicU64::new(DEFAULT_WINDOW_US);
 
 #[derive(Default)]
 pub struct Packet {
@@ -249,6 +254,11 @@ pub enum OutputMode {
     Buckets,
     Trace,
     Live,
+    /// Summary line plus one line per fixed-width time window (--window_us)
+    /// with that window's request count, drops and latency percentiles.
+    /// For timeseries experiments: a per-request trace of a long run at
+    /// ~1 Mpps would be gigabytes.
+    Windows,
 }
 
 impl FromStr for OutputMode {
@@ -261,6 +271,7 @@ impl FromStr for OutputMode {
             "buckets" => Ok(OutputMode::Buckets),
             "trace" => Ok(OutputMode::Trace),
             "live" => Ok(OutputMode::Live),
+            "windows" => Ok(OutputMode::Windows),
             _ => Err(format!("Unknown output mode: {}", s)),
         }
     }
@@ -362,6 +373,9 @@ struct ScheduleResult {
     latencies: BTreeMap<u64, usize>,
     first_tsc: Option<u64>,
     trace: Option<Vec<TraceResult>>,
+    /// --output windows: window index (from the loadgen's start) -> the
+    /// latencies (us) of requests sent in that window; u32::MAX = dropped.
+    windows: Option<BTreeMap<u64, Vec<u32>>>,
 }
 
 fn memcached_preload_worker(
@@ -674,6 +688,10 @@ fn process_result_final(
         rt_stat_values
     );
 
+    if let OutputMode::Windows = sched.output {
+        print_windows(results.iter().filter_map(|r| r.windows.as_ref()), wct_start);
+    }
+
     if let OutputMode::Buckets = sched.output {
         print!("Latencies: ");
         for k in buckets.keys() {
@@ -728,6 +746,44 @@ fn process_result_final(
     }
 
     true
+}
+
+/// One line per window, in time order:
+///   Window: <start unix ns> <sent> <dropped> <p50> <p99> <p99.9> <max>
+/// Latencies are in us; a percentile that falls on a dropped request is
+/// printed as "inf", as in the summary line.
+fn print_windows<'a, I: Iterator<Item = &'a BTreeMap<u64, Vec<u32>>>>(maps: I, wct_start: SystemTime) {
+    let mut merged: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+    for m in maps {
+        for (k, v) in m {
+            merged.entry(*k).or_insert_with(Vec::new).extend_from_slice(v);
+        }
+    }
+    let window_us = WINDOW_US.load(Ordering::Relaxed);
+    let start_ns = duration_to_ns(wct_start.duration_since(UNIX_EPOCH).unwrap());
+    let fmt = |v: u32| {
+        if v == u32::MAX {
+            "inf".to_string()
+        } else {
+            v.to_string()
+        }
+    };
+    for (k, mut v) in merged {
+        v.sort_unstable();
+        let n = v.len();
+        let dropped = v.iter().rev().take_while(|&&x| x == u32::MAX).count();
+        let pct = |p: f64| v[((n as f64 * p / 100.0) as usize).min(n - 1)];
+        println!(
+            "Window: {} {} {} {} {} {} {}",
+            start_ns + k * window_us * 1000,
+            n,
+            dropped,
+            fmt(pct(50.0)),
+            fmt(pct(99.0)),
+            fmt(pct(99.9)),
+            fmt(v[n - 1])
+        );
+    }
 }
 
 fn process_result(sched: &RequestSchedule, packets: &mut [Packet]) -> Option<ScheduleResult> {
@@ -799,7 +855,28 @@ fn process_result(sched: &RequestSchedule, packets: &mut [Packet]) -> Option<Sch
         _ => None,
     };
 
+    let windows = match sched.output {
+        OutputMode::Windows => {
+            let window = Duration::from_micros(WINDOW_US.load(Ordering::Relaxed));
+            let mut w: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+            for p in packets.iter() {
+                // never sent (schedule miss): not a request the server saw
+                let Some(start) = p.actual_start else { continue };
+                let lat = match p.completion_time {
+                    Some(end) if end != start => (end - start).as_micros().min(u32::MAX as u128 - 1) as u32,
+                    _ => u32::MAX, // dropped, or not enqueued (stream full)
+                };
+                w.entry((start.as_nanos() / window.as_nanos()) as u64)
+                    .or_insert_with(Vec::new)
+                    .push(lat);
+            }
+            Some(w)
+        }
+        _ => None,
+    };
+
     Some(ScheduleResult {
+        windows: windows,
         response_count: packets.len() - dropped - sched_miss - full_stream,
         drop_count: dropped,
         sched_miss_count: sched_miss,
@@ -1622,6 +1699,11 @@ impl AppConfig {
 
         let transport = *matches.get_one::<Transport>("transport").unwrap();
         let output_mode = *matches.get_one::<OutputMode>("output").unwrap();
+        let window_us = *matches.get_one::<u64>("window_us").unwrap();
+        if window_us == 0 {
+            return Err("--window_us must be > 0".into());
+        }
+        WINDOW_US.store(window_us, Ordering::Relaxed);
 
         let distribution = Self::create_distribution(matches)?;
         let protocol = Self::create_protocol(matches, transport, &distribution)?;
@@ -2073,6 +2155,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .num_args(1)
                 .value_parser(clap::value_parser!(u64))
                 .help("seconds to sleep between samples"),
+        )
+        .arg(
+            Arg::new("window_us")
+                .long("window_us")
+                .num_args(1)
+                .value_parser(clap::value_parser!(u64))
+                .default_value("20000")
+                .help("--output windows: window width in microseconds"),
         )
         .arg(
             Arg::new("runtime_stat")
