@@ -14,3 +14,4 @@ iokerneld
 /PROJECT_OUTLINE.md
 /PROJECT_CONTEXT_README.md
 /tools/bench/results/
+__pycache__/

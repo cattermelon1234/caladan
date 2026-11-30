@@ -167,22 +167,6 @@ def server_start(variant, antagonist, coalesce="default"):
     if coalesce == "off":
         nic += ("\nsudo ethtool -C $IF adaptive-rx off adaptive-tx off "
                 "rx-usecs 0 rx-frames 1 tx-usecs 0 tx-frames 1")
-    be = ""
-    if antagonist == "streamdram":
-        be = f"""
-cat > $B/stream.config <<EOF
-host_addr {BE_IP}
-host_netmask {NETMASK}
-host_gateway {GATEWAY}
-runtime_kthreads {LC_THREADS}
-runtime_guaranteed_kthreads 0
-runtime_spinning_kthreads {LC_THREADS}
-runtime_priority be
-EOF
-nohup nice -n 19 $C/apps/netbench/stress_shm $B/stream.config {LC_THREADS} 1 \\
-	cacheantagonist:{STREAM_DRAM_REGION} use_barrier > $B/stream.log 2>&1 < /dev/null &
-sleep 3; pgrep -x stress_shm >/dev/null || {{ tail -20 $B/stream.log >&2; exit 1; }}
-"""
     return COMMON + f"""
 {nic}
 irq=$(grep "mlx5_comp0@pci:{PCI}" /proc/interrupts | cut -d: -f1 | tr -d ' ')
@@ -206,8 +190,36 @@ nohup $HOME/apps/memcached/memcached $B/memcached.config {MEMCACHED_ARGS} \\
 wait_log $B/mc.log "spawning {LC_THREADS} kthreads" 30
 sleep 3
 pgrep -x memcached >/dev/null || {{ tail -20 $B/mc.log >&2; exit 1; }}
-{be}
 echo "irq $irq -> cpu $(cat /proc/irq/$irq/smp_affinity_list)"
+"""
+
+
+def antagonist_start(antagonist):
+    """Started only after the keys are preloaded (see main)."""
+    if antagonist != "streamdram":
+        return None
+    return COMMON + f"""
+cat > $B/stream.config <<EOF
+host_addr {BE_IP}
+host_netmask {NETMASK}
+host_gateway {GATEWAY}
+runtime_kthreads {LC_THREADS}
+runtime_guaranteed_kthreads 0
+runtime_spinning_kthreads {LC_THREADS}
+runtime_priority be
+EOF
+nohup nice -n 19 $C/apps/netbench/stress_shm $B/stream.config {LC_THREADS} 1 \\
+	cacheantagonist:{STREAM_DRAM_REGION} use_barrier > $B/stream.log 2>&1 < /dev/null &
+sleep 3; pgrep -x stress_shm >/dev/null || {{ tail -20 $B/stream.log >&2; exit 1; }}
+echo "stream-DRAM started"
+"""
+
+
+HEALTH = COMMON + """
+echo "memcached=$(pgrep -x memcached >/dev/null && echo up || echo DOWN)" \\
+     "stress_shm=$(pgrep -x stress_shm >/dev/null && echo up || echo down)" \\
+     "iokerneld=$(pgrep -x iokerneld >/dev/null && echo up || echo DOWN)" \\
+     "stream_warns=$(grep -c WARN $B/stream.log 2>/dev/null || echo 0)"
 """
 
 
@@ -231,12 +243,12 @@ wait_log $B/iok.log "running .*dataplane" 60
 """
 
 
-def loadgen_cmd(args, mpps, preload, leader_ip=None, peers=1):
+def loadgen_cmd(args, mpps, preload, leader_ip=None, peers=1, runtime=None):
     lg = (f"./apps/loadgen/target/release/loadgen --config $B/client.config")
     if leader_ip:  # follower: everything else comes from the leader
         return f"{lg} --leader-ip {leader_ip}"
     lg += (f" {SERVER_IP}:{PORT} --mode runtime-client --protocol memcached"
-           f" --transport tcp --conns {args.conns} --runtime {args.runtime}"
+           f" --transport tcp --conns {args.conns} --runtime {runtime or args.runtime}"
            f" --mpps {mpps} --start_mpps 0 --samples 1 --distribution zero"
            f" --mean 842 --output normal --nvalues {args.nvalues}")
     if not preload:
@@ -296,23 +308,24 @@ class IpPool:
         return ips
 
 
-def run_point(args, server_mac, clients, ips, mpps, preload, rdir, idx):
+def run_point(args, server_mac, clients, ips, mpps, preload, rdir, idx,
+              runtime=None, name=None):
     """One load point; returns (row or None, raw leader output)."""
     with concurrent.futures.ThreadPoolExecutor(len(clients)) as ex:
         list(ex.map(lambda ci: ci[0].sh(client_start(ci[1], server_mac),
                                         timeout=120), zip(clients, ips)))
-    timeout = args.runtime + (240 if preload else 90)
+    timeout = (runtime or args.runtime) + (240 if preload else 90)
     # followers first; they wait for the leader
     for c in clients[1:]:
-        c.sh(COMMON + f"cd $C; nohup {loadgen_cmd(args, mpps, preload, leader_ip=ips[0])}"
+        c.sh(COMMON + f"cd $C; nohup {loadgen_cmd(args, mpps, preload, leader_ip=ips[0], runtime=runtime)}"
              f" > $B/loadgen.out 2>&1 < /dev/null &", timeout=60)
     lead = clients[0].sh(COMMON + f"cd $C; timeout {timeout} "
-                         f"{loadgen_cmd(args, mpps, preload, peers=len(clients))}"
+                         f"{loadgen_cmd(args, mpps, preload, peers=len(clients), runtime=runtime)}"
                          f" 2>&1; echo \"loadgen exit $?\"",
                          timeout=timeout + 60, check=False)
     outs = [lead] + [c.sh(COMMON + "sleep 2; cat $B/loadgen.out", check=False)
                      for c in clients[1:]]
-    with open(os.path.join(rdir, f"point{idx:02d}-{mpps:.3f}.out"), "w") as f:
+    with open(os.path.join(rdir, name or f"point{idx:02d}-{mpps:.3f}.out"), "w") as f:
         for c, o in zip(clients, outs):
             f.write(f"===== {c.name}\n{o}\n")
     for c in clients:
@@ -416,7 +429,31 @@ def main():
                     server.sh(server_reset(), check=False)
                     continue
 
+                # Load the keys before any antagonist starts: preloads under
+                # stream-DRAM have stalled (memcached stopped answering some
+                # connections), and the preload is not part of the measurement.
                 preloaded, saturated = False, 0
+                try:
+                    row, _ = run_point(args, server_mac, clients,
+                                       ips.take(len(clients)), 0.1, True, rdir,
+                                       -1, runtime=2, name="preload.out")
+                    preloaded = bool(row and "adherence" in row)
+                except Exception as e:
+                    print(f"    preload failed: {str(e)[:300]}")
+                print(f"    preload {'ok' if preloaded else 'FAILED (points will retry)'}",
+                      flush=True)
+                be = antagonist_start(antagonist)
+                if be:
+                    try:
+                        setup += server.sh(be, timeout=60)
+                    except Exception as e:
+                        print(f"    antagonist failed to start: {str(e)[:500]}")
+                        with open(csv_path, "a", newline="") as f:
+                            csv.writer(f).writerow([variant, antagonist, rep, "", ""] +
+                                                   [""] * len(FIELDS) +
+                                                   ["antagonist failed to start"])
+                        server.sh(server_reset(), check=False)
+                        continue
                 for idx, mpps in enumerate(loads):
                     note = ""
                     if args.stop_after and saturated >= args.stop_after:
@@ -436,6 +473,12 @@ def main():
                         saturated = 0 if ok else saturated + 1
                         if not row and not note:
                             note = "no result (loadgen failed; see point file)"
+                        health = server.sh(HEALTH, check=False).strip()
+                        with open(os.path.join(rdir, "health.txt"), "a") as f:
+                            f.write(f"point {idx} {mpps}: {health}\n")
+                        if "DOWN" in health or (antagonist != "none" and
+                                                "stress_shm=down" in health):
+                            note = (note + "; " if note else "") + health
                     with open(csv_path, "a", newline="") as f:
                         csv.writer(f).writerow(
                             [variant, antagonist, rep, idx, mpps] +
