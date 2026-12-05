@@ -532,6 +532,8 @@ static inline struct rte_mbuf *mbuf_from_addr(shmptr_t shmp)
 extern bool rx_burst(void);
 extern bool tx_burst(void);
 extern bool tx_send_completion(void *obj);
+extern bool tx_send_completion_data(struct proc *p, struct thread *th,
+				    unsigned long data);
 extern bool tx_drain_completions(void);
 
 struct rte_mbuf;

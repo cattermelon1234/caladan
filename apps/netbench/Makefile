@@ -17,6 +17,9 @@ stress_linux_obj = $(stress_linux_src:.cc=.o)
 stress_shm_src = stress_shm.cc
 stress_shm_obj = $(stress_shm_src:.cc=.o)
 
+stress_gc_src = stress_gc.cc
+stress_gc_obj = $(stress_gc_src:.cc=.o)
+
 stress_shm_query_src = stress_shm_query.cc
 stress_shm_query_obj = $(stress_shm_query_src:.cc=.o)
 
@@ -29,7 +32,7 @@ INC += -I$(ROOT_PATH)/bindings/cc
 RUNTIME_LIBS := $(RUNTIME_LIBS) -lnuma
 
 # must be first
-all: netbench stress interference stress_linux stress_shm stress_shm_query
+all: netbench stress interference stress_linux stress_shm stress_shm_query stress_gc
 
 netbench: $(lib_obj) $(netbench_obj) $(librt_libs) $(RUNTIME_DEPS)
 	$(LDXX) -o $@ $(LDFLAGS) $(lib_obj) $(netbench_obj) \
@@ -46,6 +49,10 @@ stress_shm: $(lib_obj) $(stress_shm_obj) $(librt_libs) $(RUNTIME_DEPS)
 	$(LDXX) -o $@ $(LDFLAGS) $(lib_obj) $(stress_shm_obj) \
 	$(librt_libs) $(RUNTIME_LIBS)
 
+stress_gc: $(lib_obj) $(stress_gc_obj) $(librt_libs) $(RUNTIME_DEPS)
+	$(LDXX) -o $@ $(LDFLAGS) $(lib_obj) $(stress_gc_obj) \
+	$(librt_libs) $(RUNTIME_LIBS)
+
 stress_shm_query: $(lib_obj) $(stress_shm_query_obj) $(RUNTIME_DEPS) ../../deps/pcm/build/src/libpcm.a
 	$(LDXX) -o $@ $(LDFLAGS) $(lib_obj) $(stress_shm_query_obj) $(RUNTIME_LIBS) ../../deps/pcm/build/src/libpcm.a
 
@@ -55,7 +62,7 @@ interference: $(lib_obj) $(interference_obj) $(librt_libs) $(RUNTIME_DEPS)
 
 # general build rules for all targets
 src = $(lib_src) $(netbench_src) $(stress_src) $(interference_src) $(stress_linux_src) \
-        $(stress_shm_src) $(stress_shm_query_src)
+        $(stress_shm_src) $(stress_shm_query_src) $(stress_gc_src)
 obj = $(src:.cc=.o)
 dep = $(obj:.o=.d)
 
@@ -72,4 +79,4 @@ endif
 
 .PHONY: clean
 clean:
-	rm -f $(obj) $(dep) netbench stress interference stress_linux stress_shm stress_shm_query
+	rm -f $(obj) $(dep) netbench stress interference stress_linux stress_shm stress_shm_query stress_gc

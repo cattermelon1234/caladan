@@ -122,27 +122,36 @@ static void dataplane_loop_vfio(void)
 /*
  * The dataplane loop when AF_XDP does packet I/O instead of DPDK.
  *
- * Deliver RX packets to runtimes and recycle completed frames. AF_XDP TX
- * is not implemented yet.
+ * Mirrors dataplane_loop(): deliver RX packets to runtimes, send their TX
+ * packets, and recycle frames the runtimes have finished with.
  */
 static void dataplane_loop_afxdp(void)
 {
+	bool work_done;
+
 	log_info("main: core %u running AF_XDP dataplane. [Ctrl+C to quit]",
 			rte_lcore_id());
 	fflush(stdout);
 
 	while (!afxdp_stop_requested()) {
 		/* handle a burst of ingress packets */
-		afxdp_rx_poll();
-
-		/* return frames after runtimes have copied their packets */
-		commands_rx();
+		work_done = afxdp_rx_poll();
 
 		/* adjust core assignments */
 		sched_poll();
 
+		/* drain overflow completion queues */
+		work_done |= tx_drain_completions();
+
+		/* send a burst of egress packets */
+		work_done |= afxdp_tx_poll();
+
+		/* return frames after runtimes have copied their packets */
+		work_done |= commands_rx();
+
 		/* handle control messages */
-		dp_clients_rx_control_lrpcs();
+		if (!work_done)
+			dp_clients_rx_control_lrpcs();
 
 		afxdp_log_stats();
 		STAT_INC(LOOPS, 1);
@@ -154,6 +163,8 @@ static void dataplane_loop_afxdp(void)
 /*
  * The main dataplane thread.
  */
+
+
 void dataplane_loop(void)
 {
 	bool work_done;
@@ -161,10 +172,6 @@ void dataplane_loop(void)
 	uint64_t next_log_time = microtime();
 #endif
 
-	/*
-	 * Check that the port is on the same NUMA node as the polling thread
-	 * for best performance.
-	 */
 	if (rte_eth_dev_socket_id(dp.port) > 0
 			&& rte_eth_dev_socket_id(dp.port) != (int) rte_socket_id())
 		log_warn("main: port %u is on remote NUMA node to polling thread.\n\t"
@@ -180,7 +187,6 @@ void dataplane_loop(void)
 
 		/* handle a burst of ingress packets */
 		work_done |= rx_burst();
-
 		work_done |= dma_dequeue();
 
 		/* adjust core assignments */
@@ -216,17 +222,23 @@ static void print_usage(void)
 	printf("\tsimple: a simplified scheduler policy intended for testing\n");
 	printf("\tias: the Caladan scheduler policy (manages CPU interference)\n");
 	printf("\tnuma: an incomplete and experimental policy for NUMA architectures\n");
-	printf("options include: afxdp IFACE QUEUE copy|zc (AF_XDP instead of DPDK)\n");
+	printf("options include: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] (AF_XDP instead\n"
+	       "\tof DPDK; bpfhash parses and hashes packets in an XDP program; rings sets\n"
+	       "\tthe Fill and RX ring size, default 4096)\n");
 }
 
-/* parses "afxdp IFACE QUEUE copy|zc"; returns the number of arguments used */
+/*
+ * parses "afxdp IFACE QUEUE copy|zc [bpfhash] [rings N]" (options in any
+ * order); returns the number of arguments used
+ */
 static int parse_afxdp_args(int argc, char *argv[], int i)
 {
 	char *end;
-	unsigned long queue;
+	unsigned long queue, rings;
+	int n;
 
 	if (i + 3 >= argc) {
-		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc\n");
+		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N]\n");
 		return -EINVAL;
 	}
 
@@ -252,7 +264,27 @@ static int parse_afxdp_args(int argc, char *argv[], int i)
 	}
 
 	cfg.af_xdp = true;
-	return 3;
+
+	for (n = 4; i + n < argc; n++) {
+		if (!strcmp(argv[i + n], "bpfhash")) {
+			afxdp_cfg.bpf_hash = true;
+		} else if (!strcmp(argv[i + n], "rings") && i + n + 1 < argc) {
+			errno = 0;
+			rings = strtoul(argv[i + n + 1], &end, 10);
+			if (errno || *end || rings < AFXDP_RING_SIZE_MIN ||
+			    rings > AFXDP_RING_SIZE_MAX || (rings & (rings - 1))) {
+				fprintf(stderr, "afxdp: rings must be a power of two "
+					"from %u to %u, not %s\n", AFXDP_RING_SIZE_MIN,
+					AFXDP_RING_SIZE_MAX, argv[i + n + 1]);
+				return -EINVAL;
+			}
+			afxdp_cfg.ring_size = rings;
+			n++;
+		} else {
+			break;
+		}
+	}
+	return n - 1;
 }
 
 int main(int argc, char *argv[])

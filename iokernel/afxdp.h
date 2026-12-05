@@ -1,7 +1,7 @@
 /*
  * afxdp.h - AF_XDP packet I/O for the iokernel (alternative to DPDK)
  *
- * Selected with the "afxdp IFACE QUEUE copy|zc" command line option and
+ * Selected with the "afxdp IFACE QUEUE copy|zc [bpfhash]" command line option and
  * built only when CONFIG_AF_XDP=y. This header has no libxdp dependency so
  * the rest of the iokernel compiles either way.
  *
@@ -9,6 +9,9 @@
  * runtimes already map read-only. A received packet is never copied by the
  * iokernel; its UMEM offset is the shmptr handed to the runtime, and the
  * runtime returns the same offset with TXCMD_NET_COMPLETE.
+ *
+ * Transmit copies each runtime packet into one of the TX frames reserved at
+ * the end of the UMEM and completes the runtime's buffer right away.
  */
 
 #pragma once
@@ -22,6 +25,8 @@ struct afxdp_cfg {
 	const char	*ifname;	/* experiment interface */
 	uint32_t	queue_id;	/* hardware RX queue to bind */
 	bool		zero_copy;	/* require zero-copy (else copy mode) */
+	bool		bpf_hash;	/* parse + hash in our XDP program */
+	uint32_t	ring_size;	/* Fill and RX ring entries; 0 = default */
 };
 
 extern struct afxdp_cfg afxdp_cfg;
@@ -33,9 +38,15 @@ extern struct afxdp_cfg afxdp_cfg;
 #define AFXDP_NR_RX_FRAMES	(AFXDP_NR_FRAMES - AFXDP_NR_TX_FRAMES)
 #define AFXDP_UMEM_SIZE		((size_t)AFXDP_FRAME_SIZE * AFXDP_NR_FRAMES)
 
-/* ring sizes; RX >= Fill so the RX ring can never overflow */
-#define AFXDP_FILL_RING_SIZE	4096U
-#define AFXDP_RX_RING_SIZE	4096U
+/*
+ * Fill and RX ring sizes (the "rings N" option; both get the same size, so
+ * RX >= Fill and the RX ring can never overflow). Frames on either ring
+ * count against one budget of ring_size, so it bounds how far the dataplane
+ * may fall behind the NIC before the kernel runs out of frames to fill.
+ */
+#define AFXDP_RING_SIZE_DEFAULT	4096U
+#define AFXDP_RING_SIZE_MIN	64U
+#define AFXDP_RING_SIZE_MAX	16384U
 #define AFXDP_TX_RING_SIZE	2048U
 #define AFXDP_COMP_RING_SIZE	2048U
 
@@ -44,6 +55,7 @@ extern int afxdp_init(void);
 
 /* dataplane polling; only the dataplane thread may call these */
 extern bool afxdp_rx_poll(void);
+extern bool afxdp_tx_poll(void);
 extern void afxdp_log_stats(void);
 
 /* clean shutdown on SIGINT/SIGTERM (detaches the XDP program) */

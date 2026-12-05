@@ -92,13 +92,50 @@ static void tx_prepare_tx_mbuf(struct rte_mbuf *buf, struct pkt *pkt)
 }
 
 /*
+ * Send a TX completion for @data to a runtime, queueing it on the runtime's
+ * overflow queue if its RX queues are full. Returns false only if the
+ * overflow queue is full too. Shared with the AF_XDP backend.
+ */
+bool tx_send_completion_data(struct proc *p, struct thread *th,
+			     unsigned long data)
+{
+	union rxq_cmd cmd = {0};
+
+	cmd.rxcmd = RX_NET_COMPLETE;
+	if (th->active) {
+		if (likely(lrpc_send(&th->rxq, cmd.lrpc_cmd, data)))
+			goto success;
+	} else {
+		if (likely(rx_send_to_runtime(p, p->next_thread_rr++,
+					      cmd.lrpc_cmd, data)))
+			goto success;
+	}
+
+	if (unlikely(p->nr_overflows == p->max_overflows)) {
+		log_warn("tx: Completion overflow queue is full");
+		return false;
+	}
+
+	if (!p->nr_overflows)
+		list_add(&overflow_procs, &p->overflow_link);
+
+	p->overflow_queue[p->nr_overflows++] = data;
+	log_debug_ratelimited("tx: failed to send completion to runtime");
+	STAT_INC(COMPLETION_ENQUEUED, -1);
+	STAT_INC(TX_COMPLETION_OVERFLOW, 1);
+
+success:
+	STAT_INC(COMPLETION_ENQUEUED, 1);
+	return true;
+}
+
+/*
  * Send a completion event to the runtime for the mbuf pointed to by obj.
  */
 bool tx_send_completion(void *obj)
 {
 	struct rte_mbuf *buf;
 	struct tx_pktmbuf_priv *priv_data;
-	struct thread *th;
 	struct proc *p;
 
 	buf = (struct rte_mbuf *)obj;
@@ -116,38 +153,11 @@ bool tx_send_completion(void *obj)
 	}
 
 	/* send completion to runtime */
-	th = priv_data->th;
-	union rxq_cmd cmd = {0};
-	cmd.rxcmd = RX_NET_COMPLETE;
-	if (th->active) {
-		if (likely(lrpc_send(&th->rxq, cmd.lrpc_cmd,
-			       priv_data->completion_data))) {
-			goto success;
-		}
-	} else {
-		if (likely(rx_send_to_runtime(p, p->next_thread_rr++, cmd.lrpc_cmd,
-					priv_data->completion_data))) {
-			goto success;
-		}
-	}
-
-	if (unlikely(p->nr_overflows == p->max_overflows)) {
-		log_warn("tx: Completion overflow queue is full");
+	if (unlikely(!tx_send_completion_data(p, priv_data->th,
+					      priv_data->completion_data)))
 		return false;
-	}
 
-	if (!p->nr_overflows)
-		list_add(&overflow_procs, &p->overflow_link);
-
-	p->overflow_queue[p->nr_overflows++] = priv_data->completion_data;
-	log_debug_ratelimited("tx: failed to send completion to runtime");
-	STAT_INC(COMPLETION_ENQUEUED, -1);
-	STAT_INC(TX_COMPLETION_OVERFLOW, 1);
-
-
-success:
 	proc_put(p);
-	STAT_INC(COMPLETION_ENQUEUED, 1);
 	return true;
 }
 
