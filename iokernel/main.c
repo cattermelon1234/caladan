@@ -163,6 +163,8 @@ static void dataplane_loop_afxdp(void)
 /*
  * The main dataplane thread.
  */
+
+
 void dataplane_loop(void)
 {
 	bool work_done;
@@ -170,10 +172,6 @@ void dataplane_loop(void)
 	uint64_t next_log_time = microtime();
 #endif
 
-	/*
-	 * Check that the port is on the same NUMA node as the polling thread
-	 * for best performance.
-	 */
 	if (rte_eth_dev_socket_id(dp.port) > 0
 			&& rte_eth_dev_socket_id(dp.port) != (int) rte_socket_id())
 		log_warn("main: port %u is on remote NUMA node to polling thread.\n\t"
@@ -189,7 +187,6 @@ void dataplane_loop(void)
 
 		/* handle a burst of ingress packets */
 		work_done |= rx_burst();
-
 		work_done |= dma_dequeue();
 
 		/* adjust core assignments */

@@ -206,6 +206,8 @@ def main():
     ap.add_argument("--nvalues", type=int, default=32000000)
     ap.add_argument("--coalesce", default="default", choices=["default", "off"])
     ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--preload_tries", type=int, default=3,
+                    help="attempts at preloading keys before skipping a run")
     # stress_gc shape
     ap.add_argument("--heap_mb", type=int, default=1024)
     ap.add_argument("--gc_every_mb", type=int, default=8192)
@@ -272,16 +274,23 @@ def main():
                 print(f"[{datetime.datetime.now():%H:%M:%S}] {name}", flush=True)
                 setup = ""
                 try:
-                    client.sh(COMMON + "stop_all")
-                    server.sh(gc_reset())
-                    setup = server.sh(server_start(variant, "none", args.coalesce),
-                                      timeout=180)
-                    # keys first, before the BE task (as in fig4/run.py)
-                    row, _ = run_point(args, server_mac, [client], ips.take(1),
-                                       0.1, True, rdir, -1, runtime=2,
-                                       name="preload.out")
-                    if not (row and "adherence" in row):
-                        raise RuntimeError("preload failed; see preload.out")
+                    # The preload intermittently stalls (every connection stops
+                    # being answered; root cause unknown, see README), so retry
+                    # it on a fresh server and client address before giving up.
+                    for attempt in range(1, args.preload_tries + 1):
+                        client.sh(COMMON + "stop_all")
+                        server.sh(gc_reset())
+                        setup = server.sh(server_start(variant, "none", args.coalesce),
+                                          timeout=180)
+                        # keys first, before the BE task (as in fig4/run.py)
+                        row, _ = run_point(args, server_mac, [client], ips.take(1),
+                                           0.1, True, rdir, -1, runtime=2,
+                                           name=f"preload{attempt}.out")
+                        if row and "adherence" in row:
+                            break
+                        print(f"    preload attempt {attempt} failed", flush=True)
+                    else:
+                        raise RuntimeError("preload failed; see preload*.out")
                     if antagonist == "gc":
                         setup += server.sh(gc_start(args), timeout=180 + args.gc_wait)
                 except Exception as e:
