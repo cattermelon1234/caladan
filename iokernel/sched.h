@@ -18,6 +18,10 @@ struct delay_info {
 	double min_delay_us; /* min delay seen across the set of threads */
 	double avg_delay_us; /* avg delay */
 	unsigned int min_delay_core; /* core with the lowest delay */
+	double rx_rate_pps; /* smoothed packet arrival rate */
+	double rx_rate_slope; /* change in rx_rate_pps, packets/s per ms */
+	uint32_t rxq_occ_max; /* most packets/commands queued on one kthread's RXQ */
+	uint32_t rxq_occ_sum; /* total queued across the polled kthreads */
 };
 
 struct sched_ops {

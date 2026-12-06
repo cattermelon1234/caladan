@@ -304,6 +304,7 @@ static bool rx_deliver(uint32_t idx, uint64_t off, uint32_t len,
 	cmd.rxcmd = RX_NET_RECV;
 	cmd.len = len;
 	cmd.csum_type = CHECKSUM_TYPE_NEEDED;
+	p->rx_pkts++;	/* arrivals, including ones the RXQ can't take */
 
 	/* Only this dataplane thread handles ownership and completions. */
 	if (unlikely(!frame_move(idx, FRAME_IOKERNEL, FRAME_RUNTIME)))

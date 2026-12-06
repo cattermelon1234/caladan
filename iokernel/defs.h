@@ -217,6 +217,14 @@ struct proc {
 	float			load;
 	struct runtime_info	*runtime_info;
 
+	/* network signals: packet arrivals (counted at delivery) and the
+	 * smoothed arrival rate (updated in sched_measure_delay()) */
+	uint64_t		rx_pkts;
+	uint64_t		rx_rate_last_pkts;
+	uint64_t		rx_rate_last_tsc;
+	float			rx_rate_ewma;	/* packets/s */
+	float			rx_rate_slope;	/* change in rx_rate_ewma, packets/s per ms */
+
 	struct shm_region	region;
 	struct list_head	owned_rx_bufs;
 

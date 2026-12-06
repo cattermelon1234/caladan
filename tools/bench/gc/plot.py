@@ -220,12 +220,14 @@ def gaps(xs, ys):
     return xs, [float("nan") if y is None else y for y in ys]
 
 
-def plot(runs, coalesce, out, start, span):
+def plot(runs, coalesce, out, start, span, variants=None, linear=False, lat_ylim=None):
     cols = [(v, lab, c) for v, lab, c in PLOTTED
             if (v, "gc", coalesce) in runs or (v, "none", coalesce) in runs]
     known = {v for v, _, _ in PLOTTED}
     cols += [(v, v, OTHER_COLOR) for v in sorted({k[0] for k in runs
                                                   if k[2] == coalesce} - known)]
+    if variants:
+        cols = [c for c in cols if c[0] in variants]
     if not cols:
         return None
     fig, axes = plt.subplots(3, len(cols), figsize=(3.6 * len(cols) + 0.8, 7.2),
@@ -233,7 +235,7 @@ def plot(runs, coalesce, out, start, span):
     lat_max = 10
     for j, (variant, label, color) in enumerate(cols):
         ax_lat, ax_ops, ax_bw = axes[0][j], axes[1][j], axes[2][j]
-        style(ax_lat, "99.9% latency (µs)" if j == 0 else "", log=True, xlabel=False)
+        style(ax_lat, "99.9% latency (µs)" if j == 0 else "", log=not linear, xlabel=False)
         style(ax_ops, "BE throughput (Mops/s)" if j == 0 else "", xlabel=False)
         style(ax_bw, "Memory bandwidth (GB/s)" if j == 0 else "")
         ax_lat.set_title(label, color=TEXT, fontsize=10, loc="left")
@@ -263,7 +265,12 @@ def plot(runs, coalesce, out, start, span):
         ax_bw.set_ylim(bottom=0)
         ax_lat.set_xlim(start, start + span)
     for ax in axes[0]:
-        ax.set_ylim(5, lat_max * 1.5)
+        if lat_ylim:
+            ax.set_ylim(*lat_ylim)
+        elif linear:
+            ax.set_ylim(0, lat_max * 1.1)
+        else:
+            ax.set_ylim(5, lat_max * 1.5)
     # share the BE and bandwidth scales across columns so backends compare
     for row in (1, 2):
         top = max(ax.get_ylim()[1] for ax in axes[row])
@@ -338,12 +345,18 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--start", type=float, default=0, help="first second shown")
     ap.add_argument("--span", type=float, default=20, help="seconds shown (paper: 20)")
+    ap.add_argument("--variants", default=None,
+                    help="comma-separated backends to plot (default: all)")
+    ap.add_argument("--linear", action="store_true", help="linear latency axis")
+    ap.add_argument("--lat_ylim", type=float, nargs=2, metavar=("LO", "HI"),
+                    help="latency axis range in µs")
     a = ap.parse_args()
     out = a.out or a.dirs[-1]
     os.makedirs(out, exist_ok=True)
     runs = load(a.dirs)
     for c in sorted({k[2] for k in runs}):
-        p = plot(runs, c, out, a.start, a.span)
+        p = plot(runs, c, out, a.start, a.span,
+                 a.variants.split(",") if a.variants else None, a.linear, a.lat_ylim)
         if p:
             print(p)
     print(summary(runs, out))

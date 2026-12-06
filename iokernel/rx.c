@@ -80,6 +80,7 @@ static bool rx_send_pkt_to_runtime(struct proc *p, struct rte_mbuf *buf)
 	void *data = rte_pktmbuf_mtod(buf, void *);
 
 	shmptr = ptr_to_shmptr(&dp.ingress_mbuf_region, data, cmd.len);
+	p->rx_pkts++;	/* arrivals, including ones the RXQ can't take */
 	if (!rx_send_to_runtime(p, buf->hash.rss, cmd.lrpc_cmd, shmptr))
 		return false;
 
