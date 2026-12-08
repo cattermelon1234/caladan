@@ -16,6 +16,11 @@
 #define IAS_POLL_INTERVAL_US		10
 /* the time before the core-local cache is assumed to be evicted */
 #define IAS_LOC_EVICTED_US		100
+/* most cores the network signals may add in one round (beyond the first) */
+#define IAS_NET_MAX_EXTRA_CORES		4
+/* smoothing for the learned per-core service capacity */
+#define IAS_NET_CAP_EWMA		0.05f
+
 /* the debug info printing interval */
 #define IAS_DEBUG_PRINT_US		1000000
 #define IAS_QUANTA_US			2000
@@ -59,6 +64,11 @@ struct ias_data {
 	/* memory bandwidth subcontroller */
 	struct list_node	all_link;
 	float			bw_llc_miss_rate;
+
+	/* network-signal subcontroller (see ias_net_congested()) */
+	uint32_t		rxq_occ_thresh;	/* 0: off */
+	float			rate_headroom;	/* 0: off, else e.g. 1.2 */
+	float			core_capacity_pps; /* learned; 0 until measured */
 };
 
 extern struct list_head all_procs;

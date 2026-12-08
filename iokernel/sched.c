@@ -490,7 +490,7 @@ static void
 sched_measure_kthread_delay(struct proc *p, struct thread *th, uint64_t *thread_delay,
                             uint64_t *rxq_delay, bool *has_work,
                             bool *standing_queue, uint64_t *next_timer,
-                            uint32_t *rxq_occ)
+                            uint32_t *rxq_occ, uint32_t *rxq_consumed)
 {
 	uint32_t cur_tail, cur_head, last_head, last_tail;
 	uint64_t tmp;
@@ -521,8 +521,10 @@ sched_measure_kthread_delay(struct proc *p, struct thread *th, uint64_t *thread_
 	th->last_rxq_head = cur_head;
 	th->last_rxq_tail = cur_tail;
 
-	/* RXQ: occupancy (entries sent but not yet consumed; wraps safely) */
+	/* RXQ: occupancy (entries sent but not yet consumed; wraps safely) and
+	 * entries consumed since this kthread was last measured */
 	*rxq_occ = cur_head - cur_tail;
+	*rxq_consumed = cur_tail - last_tail;
 
 	/* RXQ: update old standing queue signal */
 	*has_work |= cur_head != cur_tail;
@@ -597,14 +599,15 @@ static bool sched_proc_can_unpoll(struct proc *p)
 #define RX_RATE_TAU_US		100.0f
 
 /*
- * Updates p's smoothed arrival rate from the packets counted at delivery.
- * Uses elapsed time, not the number of calls, because procs that are not
- * being polled skip sched_measure_delay() for a while.
+ * Updates p's smoothed arrival rate (packets counted at delivery) and service
+ * rate (@consumed RXQ entries since the last update). Uses elapsed time, not
+ * the number of calls, because procs that are not being polled skip
+ * sched_measure_delay() for a while.
  */
-static void sched_update_rx_rate(struct proc *p)
+static void sched_update_rx_rate(struct proc *p, uint64_t consumed)
 {
 	uint64_t pkts = p->rx_pkts;
-	float elapsed_us, alpha, inst, prev;
+	float elapsed_us, alpha, inst, prev, svc;
 
 	if (unlikely(!p->rx_rate_last_tsc)) {
 		p->rx_rate_last_tsc = cur_tsc;
@@ -621,6 +624,8 @@ static void sched_update_rx_rate(struct proc *p)
 	prev = p->rx_rate_ewma;
 	p->rx_rate_ewma = prev + alpha * (inst - prev);
 	p->rx_rate_slope = (p->rx_rate_ewma - prev) * 1000.0f / elapsed_us;
+	svc = (float)consumed * 1e6f / elapsed_us;
+	p->rx_svc_ewma += alpha * (svc - p->rx_svc_ewma);
 
 	p->rx_rate_last_tsc = cur_tsc;
 	p->rx_rate_last_pkts = pkts;
@@ -631,14 +636,12 @@ static void sched_measure_delay(struct proc *p)
 	struct delay_info dl;
 	struct thread *th;
 	uint64_t rxq_delay = 0, consumed_strides = 0, posted_strides, next_poll_tsc;
+	uint64_t rxq_consumed = 0;
 	unsigned int i;
 
 	if (!proc_sched_should_poll(p, cur_tsc))
 		return;
 
-	sched_update_rx_rate(p);
-	dl.rx_rate_pps = p->rx_rate_ewma;
-	dl.rx_rate_slope = p->rx_rate_slope;
 	dl.rxq_occ_max = 0;
 	dl.rxq_occ_sum = 0;
 
@@ -659,7 +662,7 @@ static void sched_measure_delay(struct proc *p)
 	for (i = 0; i < p->thread_count; i++) {
 		bool busy = false;
 		uint64_t delay = 0, next_timer_tsc;
-		uint32_t rxq_occ;
+		uint32_t rxq_occ, consumed;
 		th = &p->threads[i];
 
 
@@ -671,9 +674,11 @@ static void sched_measure_delay(struct proc *p)
 		void *prefetch1 = directpath_poll_proc_prefetch_th0(p, i);
 
 		sched_measure_kthread_delay(p, th, &delay, &rxq_delay, &busy,
-			                        &dl.standing_queue, &next_timer_tsc, &rxq_occ);
+			                        &dl.standing_queue, &next_timer_tsc, &rxq_occ,
+			                        &consumed);
 		dl.rxq_occ_max = MAX(dl.rxq_occ_max, rxq_occ);
 		dl.rxq_occ_sum += rxq_occ;
+		rxq_consumed += consumed;
 
 		consumed_strides += ACCESS_ONCE(th->q_ptrs->directpath_strides_consumed);
 
@@ -696,6 +701,11 @@ static void sched_measure_delay(struct proc *p)
 		}
 	}
 
+
+	sched_update_rx_rate(p, rxq_consumed);
+	dl.rx_rate_pps = p->rx_rate_ewma;
+	dl.rx_rate_slope = p->rx_rate_slope;
+	dl.rx_service_pps = p->rx_svc_ewma;
 
 	bool directpath_armed = true;
 	if (p->has_vfio_directpath) {

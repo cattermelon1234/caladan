@@ -97,7 +97,7 @@ def nic_setup(variant):
     }[nic]
 
 
-def runtime_config(ip, kthreads, guaranteed, spinning, prio):
+def runtime_config(ip, kthreads, guaranteed, spinning, prio, netsig=None):
     lines = [f"host_addr {ip}", f"host_netmask {NETMASK}",
              f"host_gateway {GATEWAY}", f"runtime_kthreads {kthreads}",
              f"runtime_guaranteed_kthreads {guaranteed}",
@@ -105,6 +105,9 @@ def runtime_config(ip, kthreads, guaranteed, spinning, prio):
              f"runtime_priority {prio}"]
     if prio == "lc":
         lines.append("runtime_qdelay_us 10")
+    if netsig:  # (rxq_occ_thresh, rate_headroom_pct); 0 = off
+        lines.append(f"runtime_rxq_occ_thresh {netsig[0]}")
+        lines.append(f"runtime_rate_headroom_pct {netsig[1]}")
     return "\n".join(lines)
 
 
@@ -136,7 +139,7 @@ echo "ITERS $iters"
     for i, ip in enumerate(lc_ips(args.apps)):
         s += f"""
 cat > $B/lc{i}.config <<EOF
-{runtime_config(ip, kt, args.guaranteed, sp, "lc")}
+{runtime_config(ip, kt, args.guaranteed, sp, "lc", (args.rxq_occ_thresh, args.rate_headroom_pct))}
 EOF
 nohup $LG --config $B/lc{i}.config {ip}:{LC_PORT} --mode spawner-server \\
 	--transport udp --fakework sqrt > $B/lc{i}.log 2>&1 < /dev/null &
@@ -274,6 +277,10 @@ def main():
                     help="LC apps (paper: 11; 7+ x 2 guaranteed stops replies here)")
     ap.add_argument("--guaranteed", type=int, default=GUARANTEED,
                     help="guaranteed (reserved) cores per LC app (paper: 2)")
+    ap.add_argument("--rxq_occ_thresh", type=int, default=0,
+                    help="LC apps: IAS network signal, RXQ occupancy trigger (0 = off)")
+    ap.add_argument("--rate_headroom_pct", type=int, default=0,
+                    help="LC apps: IAS network signal, provision for rate x pct/100 (0 = off)")
     ap.add_argument("--lc_kthreads", type=int, default=4,
                     help="max kthreads per LC app under ksched (burst room)")
     ap.add_argument("--be_apps", type=int, default=1,

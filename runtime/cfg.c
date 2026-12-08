@@ -207,6 +207,42 @@ static int parse_runtime_qdelay_us(const char *name, const char *val)
 	return 0;
 }
 
+static int parse_runtime_rxq_occ_thresh(const char *name, const char *val)
+{
+	long tmp;
+	int ret;
+
+	ret = str_to_long(val, &tmp);
+	if (ret)
+		return ret;
+
+	if (tmp < 0 || tmp > UINT32_MAX) {
+		log_err("runtime_rxq_occ_thresh must be 0 (off) or positive");
+		return -EINVAL;
+	}
+
+	cfg_rxq_occ_thresh = tmp;
+	return 0;
+}
+
+static int parse_runtime_rate_headroom_pct(const char *name, const char *val)
+{
+	long tmp;
+	int ret;
+
+	ret = str_to_long(val, &tmp);
+	if (ret)
+		return ret;
+
+	if (tmp != 0 && (tmp < 100 || tmp > 1000)) {
+		log_err("runtime_rate_headroom_pct must be 0 (off) or 100-1000");
+		return -EINVAL;
+	}
+
+	cfg_rate_headroom_pct = tmp;
+	return 0;
+}
+
 static int parse_runtime_quantum_us(const char *name, const char *val)
 {
 	long tmp;
@@ -380,6 +416,8 @@ static const struct cfg_handler cfg_handlers[] = {
 	{ "runtime_ht_punish_us", parse_runtime_ht_punish_us, false },
 	{ "runtime_qdelay_us", parse_runtime_qdelay_us, false },
 	{ "runtime_quantum_us", parse_runtime_quantum_us, false },
+	{ "runtime_rxq_occ_thresh", parse_runtime_rxq_occ_thresh, false },
+	{ "runtime_rate_headroom_pct", parse_runtime_rate_headroom_pct, false },
 	{ "static_arp", parse_static_arp_entry, false },
 	{ "log_level", parse_log_level, false },
 	{ "disable_watchdog", parse_watchdog_flag, false },
@@ -498,6 +536,10 @@ int cfg_load(const char *path)
 		 cfg_prio_is_lc ? "latency critical (LC)" : "best effort (BE)");
 	log_info("cfg: THRESH_QD: %ld, THRESH_HT: %ld THRESH_QUANTUM: %ld",
 		 cfg_qdelay_us, cfg_ht_punish_us, cfg_quantum_us);
+	log_info("cfg: network signals: rxq occupancy threshold %u%s, "
+		 "rate headroom %u%%%s", cfg_rxq_occ_thresh,
+		 cfg_rxq_occ_thresh ? "" : " (off)", cfg_rate_headroom_pct,
+		 cfg_rate_headroom_pct ? "" : " (off)");
 	log_info("cfg: storage %s, directpath %s, transparent hugepages %s",
 #ifdef DIRECT_STORAGE
 		 cfg_storage_enabled ? "enabled" : "disabled",

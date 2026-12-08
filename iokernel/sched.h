@@ -20,6 +20,7 @@ struct delay_info {
 	unsigned int min_delay_core; /* core with the lowest delay */
 	double rx_rate_pps; /* smoothed packet arrival rate */
 	double rx_rate_slope; /* change in rx_rate_pps, packets/s per ms */
+	double rx_service_pps; /* smoothed rate kthreads consume RXQ entries */
 	uint32_t rxq_occ_max; /* most packets/commands queued on one kthread's RXQ */
 	uint32_t rxq_occ_sum; /* total queued across the polled kthreads */
 };

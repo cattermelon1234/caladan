@@ -104,6 +104,9 @@ struct sched_spec {
 	uint64_t		qdelay_us;
 	uint64_t		ht_punish_us;
 	uint64_t		quantum_us;
+	/* network-signal core allocation (0 = off for each) */
+	uint32_t		rxq_occ_thresh;	/* queued RX entries on one kthread */
+	uint32_t		rate_headroom_pct; /* provision cores for rate x pct/100 */
 };
 
 #define CONTROL_HDR_MAGIC	0x696f6b3a /* "iok:" */

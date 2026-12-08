@@ -487,6 +487,8 @@ extern bool cfg_prio_is_lc;
 extern unsigned int cfg_request_hardware_queues;
 extern uint64_t cfg_ht_punish_us;
 extern uint64_t cfg_qdelay_us;
+extern unsigned int cfg_rxq_occ_thresh;
+extern unsigned int cfg_rate_headroom_pct;
 extern uint64_t cfg_quantum_us;
 
 extern void kthread_park(void);

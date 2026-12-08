@@ -123,6 +123,8 @@ static int ias_attach(struct proc *p, struct sched_spec *sched_cfg)
 	if (sd->is_lc)
 		sd->ht_punish_us = sched_cfg->ht_punish_us;
 	sd->qdelay_us = sched_cfg->qdelay_us;
+	sd->rxq_occ_thresh = sched_cfg->rxq_occ_thresh;
+	sd->rate_headroom = sched_cfg->rate_headroom_pct / 100.0f;
 	sd->quantum_us = sched_cfg->quantum_us;
 	sd->threads_active = 0;
 	p->policy_data = (unsigned long)sd;
@@ -453,16 +455,85 @@ static bool ias_can_unpoll(struct ias_data *sd)
 	return sd->threads_active == 0;
 }
 
+/*
+ * ias_net_congested - congestion from network signals (A4)
+ * @sd: the process
+ * @delay: this round's measurements (see sched_measure_delay())
+ * @want_extra: set to how many cores beyond one to add right away
+ *
+ * Two triggers, each off when its knob is 0:
+ *  - occupancy: some kthread has >= rxq_occ_thresh RXQ entries queued, i.e.
+ *    packets are piling up before they have waited long enough to show up
+ *    as queueing delay;
+ *  - rate: while some RX entries are queued, the smoothed arrival rate,
+ *    times the headroom, needs more cores than are active, given the
+ *    per-core capacity learned while the kthreads were saturated.
+ * A rate shortfall of several cores (a burst) asks for them all at once,
+ * capped at IAS_NET_MAX_EXTRA_CORES beyond the first.
+ */
+static bool ias_net_congested(struct ias_data *sd, struct delay_info *delay,
+			      int *want_extra)
+{
+	bool occ = false, rate = false;
+	float need;
+	int want;
+
+	*want_extra = 0;
+
+	/* learn per-core capacity while every active kthread has a backlog, so
+	 * the measured service rate is what the cores can do, not the load */
+	if (sd->rate_headroom > 0 && sd->threads_active > 0 &&
+	    delay->rxq_occ_sum >= (uint32_t)sd->threads_active &&
+	    delay->rx_service_pps > 0) {
+		float sample = delay->rx_service_pps / sd->threads_active;
+
+		if (sd->core_capacity_pps == 0)
+			sd->core_capacity_pps = sample;
+		else
+			sd->core_capacity_pps += IAS_NET_CAP_EWMA *
+				(sample - sd->core_capacity_pps);
+	}
+
+	if (sd->rxq_occ_thresh && delay->rxq_occ_max >= sd->rxq_occ_thresh)
+		occ = true;
+
+	/* only with some backlog: otherwise a core granted for headroom finds
+	 * no work, parks, and is granted again (churn) */
+	if (sd->rate_headroom > 0 && sd->core_capacity_pps > 0 &&
+	    delay->rxq_occ_sum > 0) {
+		need = delay->rx_rate_pps * sd->rate_headroom / sd->core_capacity_pps;
+		want = (int)need + (need > (int)need);	/* ceil */
+		want = MIN(want, (int)sd->threads_limit);
+		if (want > sd->threads_active) {
+			rate = true;
+			*want_extra = MIN(want - sd->threads_active - 1,
+					  IAS_NET_MAX_EXTRA_CORES);
+		}
+	}
+
+	return occ || rate;
+}
+
 static bool ias_notify_congested(struct proc *p, struct delay_info *delay)
 {
 	struct ias_data *sd = (struct ias_data *)p->policy_data;
-	int ret;
-	bool congested;
+	int ret, want_extra;
+	bool congested, net;
 
 	/* detect congestion */
 	congested = sd->qdelay_us == 0 ?
 		        delay->standing_queue : delay->max_delay_us >= sd->qdelay_us;
 	congested |= delay->parked_thread_busy;
+
+	/* network signals can flag congestion before queueing delay does */
+	net = ias_net_congested(sd, delay, &want_extra);
+	if (net && !congested) {
+		if (sd->rxq_occ_thresh && delay->rxq_occ_max >= sd->rxq_occ_thresh)
+			STAT_INC(NETSIG_OCC, 1);
+		else
+			STAT_INC(NETSIG_RATE, 1);
+	}
+	congested |= net;
 
 	if (sd->is_lc && delay->parked_thread_busy)
 		STAT_INC(PARKED_THREAD_BUSY_WAKE, 1);
@@ -484,8 +555,13 @@ static bool ias_notify_congested(struct proc *p, struct delay_info *delay)
 	if (ias_should_add_kthread_now(sd)) {
 		/* try to add an additional core right away */
 		ret = ias_add_kthread(sd);
-		if (!ret)
+		if (!ret) {
+			/* burst: add the rest of the predicted shortfall now
+			 * instead of one core per round */
+			while (want_extra-- > 0 && ias_add_kthread(sd) == 0)
+				STAT_INC(NETSIG_EXTRA_CORES, 1);
 			return false;
+		}
 	}
 
 	/* otherwise mark the process as congested, cores can be added later */
