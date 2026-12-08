@@ -450,6 +450,7 @@ enum {
 
 	SCHED_RUN,
 	PREEMPT,
+	CORE_RUN,	/* a kthread was started on a core (core reallocations) */
 
 	RX_REFILL,
 

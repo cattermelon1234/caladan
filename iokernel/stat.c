@@ -30,6 +30,7 @@ static const char *stat_names[] = {
 	"TX_BACKPRESSURE",
 	"SCHED_RUN",
 	"PREEMPT",
+	"CORE_RUN",
 	"RX_REFILL",
 	"DIRECTPATH_EVENTS",
 	"DMA_ENQUEUE",

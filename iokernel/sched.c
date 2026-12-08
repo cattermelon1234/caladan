@@ -226,6 +226,8 @@ __sched_run(struct core_state *s, struct thread *th, unsigned int core)
 	}
 
 	/* finally request that the new kthread run on this core */
+	if (th)
+		STAT_INC(CORE_RUN, 1);
 	ksched_run(core, th ? th->tid : 0);
 
 	s->last_th = s->cur_th;
