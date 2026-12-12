@@ -143,6 +143,9 @@ class Node:
 COMMON = f"""
 C=$HOME/caladan-current; B=$HOME/bench; IF={IFACE}
 mkdir -p $B
+# no node may forward experiment traffic: with AF_PACKET, and on the clients'
+# bifurcated mlx5 ports, kernels see frames for Caladan IPs (ICMP redirects)
+sudo sysctl -qw net.ipv4.ip_forward=0
 stop_all() {{
 	pkill -x loadgen; pkill -x memcached; pkill -x stress_shm; pkill -x stress_gc
 	# 16 characters, too long for -x (comm is cut to 15); [s] keeps the
@@ -170,8 +173,6 @@ sudo ip link set dev $IF xdp off 2>/dev/null
 sudo ethtool -N $IF delete 100 2>/dev/null
 sudo ethtool -X $IF default
 sudo ip link set dev $IF mtu 1500
-# AF_PACKET leaves packets in the kernel's path too; don't let it forward them
-sudo sysctl -qw net.ipv4.ip_forward=0
 sudo ethtool -C $IF adaptive-rx on adaptive-tx on rx-usecs 8 rx-frames 128 \
 	tx-usecs 8 tx-frames 128 2>/dev/null
 true
@@ -371,6 +372,8 @@ def main():
     ap.add_argument("--runtime", type=int, default=20, help="seconds per point")
     ap.add_argument("--conns", type=int, default=400)
     ap.add_argument("--nvalues", type=int, default=32000000)
+    ap.add_argument("--preload_tries", type=int, default=6,
+                    help="server restarts allowed per run for a stalled preload")
     ap.add_argument("--stop_after", type=int, default=2,
                     help="skip the rest of a sweep after this many consecutive"
                          " saturated points (0 = never)")
@@ -437,32 +440,42 @@ def main():
                 t0 = time.time()
                 print(f"[{datetime.datetime.now():%H:%M:%S}] {name}", flush=True)
                 setup, logs = "", ""
-                try:
-                    for c in clients:
-                        c.sh(COMMON + "stop_all")
-                    server.sh(server_reset())
-                    setup = server.sh(server_start(variant, antagonist,
-                                                   args.coalesce), timeout=180)
-                except Exception as e:
-                    with open(csv_path, "a", newline="") as f:
-                        csv.writer(f).writerow([variant, antagonist, rep, "", ""] +
-                                               [""] * len(FIELDS) +
-                                               [f"setup failed: {str(e)[:300]}"])
-                    print(f"    setup failed: {str(e)[:1500]}")
-                    server.sh(server_reset(), check=False)
-                    continue
-
                 # Load the keys before any antagonist starts: preloads under
                 # stream-DRAM have stalled (memcached stopped answering some
                 # connections), and the preload is not part of the measurement.
-                preloaded, saturated = False, 0
-                try:
-                    row, _ = run_point(args, server_mac, clients,
-                                       ips.take(len(clients)), 0.1, True, rdir,
-                                       -1, runtime=2, name="preload.out")
-                    preloaded = bool(row and "adherence" in row)
-                except Exception as e:
-                    print(f"    preload failed: {str(e)[:300]}")
+                # A stalled preload leaves memcached hung (the Caladan
+                # scheduler bug), so restart the server and try again.
+                preloaded, saturated, setup_ok = False, 0, False
+                for attempt in range(1, args.preload_tries + 1):
+                    try:
+                        for c in clients:
+                            c.sh(COMMON + "stop_all")
+                        server.sh(server_reset())
+                        setup = server.sh(server_start(variant, antagonist,
+                                                       args.coalesce), timeout=180)
+                        setup_ok = True
+                    except Exception as e:
+                        print(f"    setup failed: {str(e)[:1500]}")
+                        server.sh(server_reset(), check=False)
+                        setup_ok = False
+                        break
+                    try:
+                        row, _ = run_point(args, server_mac, clients,
+                                           ips.take(len(clients)), 0.1, True, rdir,
+                                           -1, runtime=2, name="preload.out")
+                        preloaded = bool(row and "adherence" in row)
+                    except Exception as e:
+                        print(f"    preload failed: {str(e)[:300]}")
+                    if preloaded:
+                        break
+                    print(f"    preload attempt {attempt} failed; restarting server",
+                          flush=True)
+                if not setup_ok:
+                    with open(csv_path, "a", newline="") as f:
+                        csv.writer(f).writerow([variant, antagonist, rep, "", ""] +
+                                               [""] * len(FIELDS) +
+                                               ["setup failed"])
+                    continue
                 print(f"    preload {'ok' if preloaded else 'FAILED (points will retry)'}",
                       flush=True)
                 be = antagonist_start(antagonist)
