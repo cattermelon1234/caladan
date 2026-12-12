@@ -79,6 +79,23 @@ VARIANTS = {
     "afxdp-zc-bpf": dict(iok=f"afxdp {IFACE} 20 zc bpfhash", nic="zc"),
     "afxdp-copy-rings16k": dict(iok=f"afxdp {IFACE} 0 copy rings 16384", nic="copy"),
     "afxdp-zc-rings16k": dict(iok=f"afxdp {IFACE} 20 zc rings 16384", nic="zc"),
+    # DPDK's own AF_XDP PMD behind ethdev (stock DPDK path, no native
+    # backend): same queues and NIC setup as the native variants. busy_budget=0
+    # turns off the PMD's preferred busy polling, which the native backend
+    # doesn't use either. "--" must come last: the rest goes to DPDK's EAL.
+    "dpdk-afxdp-pmd-zc": dict(
+        iok=f"-- --vdev=net_af_xdp0,iface={IFACE},start_queue=20,queue_count=1,busy_budget=0",
+        nic="zc"),
+    "dpdk-afxdp-pmd-copy": dict(
+        iok=f"-- --vdev=net_af_xdp0,iface={IFACE},start_queue=0,queue_count=1,force_copy=1,busy_budget=0",
+        nic="copy"),
+    # DPDK's AF_PACKET PMD: a PACKET_MMAP raw socket, the pre-AF_XDP way to
+    # get raw frames past the socket API. Every packet also goes through the
+    # kernel's RX path. Same NIC setup as copy mode: all traffic on queue 0,
+    # whose IRQ is pinned to IRQ_CPU.
+    "dpdk-afpacket": dict(
+        iok=f"-- --vdev=net_af_packet0,iface={IFACE},qpairs=1",
+        nic="copy"),
 }
 CORE_VARIANTS = ["dpdk", "afxdp-copy", "afxdp-copy-bpf", "afxdp-zc",
                  "afxdp-zc-bpf"]

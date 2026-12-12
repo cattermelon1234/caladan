@@ -29,6 +29,12 @@ enum {
 	// IOK_NET_MODE_DPDK_GVE,
 	IOK_NET_MODE_DPDK_MANA,
 	IOK_NET_MODE_DPDK_BNXT,
+	// DPDK's net_af_xdp PMD (an AF_XDP socket behind ethdev), for comparing
+	// against the native AF_XDP backend; no RSS hash, offloads or rte_flow.
+	IOK_NET_MODE_DPDK_AF_XDP_PMD,
+	// DPDK's net_af_packet PMD (a PACKET_MMAP raw socket behind ethdev), a
+	// pre-AF_XDP baseline; same limitations as the AF_XDP PMD.
+	IOK_NET_MODE_DPDK_AF_PACKET_PMD,
 	// IOK_NET_MODE_DPDK_IXGBE,
 	// IOK_NET_MODE_DPDK_I40E,
 
@@ -394,6 +400,14 @@ struct dataplane {
 };
 
 extern struct dataplane dp;
+
+/* DPDK PMDs backed by a Linux socket (AF_XDP or AF_PACKET): no RSS hash,
+ * no rte_flow, no DMA mapping; the iokernel hashes in software */
+static inline bool dp_is_socket_pmd(void)
+{
+	return dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_XDP_PMD ||
+	       dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_PACKET_PMD;
+}
 extern struct iokernel_info *iok_info;
 
 /*

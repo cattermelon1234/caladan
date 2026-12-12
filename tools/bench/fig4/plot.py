@@ -34,9 +34,13 @@ PLOTTED = [
     ("afxdp-zc-bpf", "AF_XDP zero-copy + bpfhash", "#f47230"),
     ("afxdp-zc", "AF_XDP zero-copy", "#00b894"),
     ("afxdp-copy", "AF_XDP copy", "#f2a600"),
+    ("dpdk-afxdp-pmd-zc", "DPDK AF_XDP PMD zero-copy", "#8e5cd9"),
+    ("dpdk-afxdp-pmd-copy", "DPDK AF_XDP PMD copy", "#d6457a"),
+    ("dpdk-afpacket", "DPDK AF_PACKET PMD", "#7a7a7a"),
 ]
 ALL_VARIANTS = ["dpdk", "afxdp-zc-bpf", "afxdp-zc", "afxdp-zc-rings16k",
-                "afxdp-copy", "afxdp-copy-bpf", "afxdp-copy-rings16k"]
+                "afxdp-copy", "afxdp-copy-bpf", "afxdp-copy-rings16k",
+                "dpdk-afxdp-pmd-zc", "dpdk-afxdp-pmd-copy", "dpdk-afpacket"]
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
 
 
