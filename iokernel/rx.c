@@ -20,6 +20,8 @@
 #include <sys/mman.h>
 
 #define MBUF_CACHE_SIZE 250
+
+unsigned int rx_elt_size = RX_ELT_SIZE_JUMBO;
 #define RX_PREFETCH_STRIDE 2
 
 static union rxq_cmd rx_make_cmd(struct rte_mbuf *buf)
@@ -405,7 +407,9 @@ static struct rte_mempool *rx_pktmbuf_pool_create_in_shm(const char *name,
 	rte_mempool_obj_iter(mp, rte_pktmbuf_init, NULL);
 	rte_mempool_obj_iter(mp, rx_pktmbuf_priv_init, NULL);
 
-	BUG_ON_NE(rte_mempool_calc_obj_size(elt_size, 0, &objsz), RX_ELT_SIZE);
+	rx_elt_size = rte_mempool_calc_obj_size(elt_size, 0, &objsz);
+	BUG_ON(data_room_size == ETH_MAX_LEN_JUMBO + RTE_PKTMBUF_HEADROOM &&
+	       rx_elt_size != RX_ELT_SIZE_JUMBO);
 	BUG_ON(objsz.header_size != RX_OBJ_HDR_SZ);
 
 	return mp;
@@ -424,14 +428,25 @@ fail:
  */
 int rx_init(void)
 {
+	uint16_t max_len = ETH_MAX_LEN_JUMBO;
+
 	/* AF_XDP uses the ingress region as its UMEM instead (afxdp.c) */
 	if (cfg.vfio_directpath || cfg.af_xdp)
 		return 0;
 
+	/*
+	 * DPDK's AF_XDP PMD registers this mempool as its UMEM, one chunk per
+	 * element, and Linux 5.15 needs 2 KB <= chunk <= 4 KB: use a 2 KB data
+	 * room (2432-byte elements) for the socket PMDs, which run at MTU 1500
+	 * (AF_PACKET's default 2 KB frames also need >= 2016 bytes).
+	 */
+	if (dpdk_args_have_socket_vdev())
+		max_len = 2048;
+
 	/* create a mempool in shared memory to hold the rx mbufs */
 	dp.rx_mbuf_pool = rx_pktmbuf_pool_create_in_shm("RX_MBUF_POOL",
 			IOKERNEL_NUM_MBUFS, MBUF_CACHE_SIZE,
-			sizeof(struct rx_priv_data), ETH_MAX_LEN_JUMBO + RTE_PKTMBUF_HEADROOM,
+			sizeof(struct rx_priv_data), max_len + RTE_PKTMBUF_HEADROOM,
 			rte_socket_id());
 
 	if (dp.rx_mbuf_pool == NULL) {

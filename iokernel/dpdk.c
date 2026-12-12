@@ -93,6 +93,21 @@ static bool dpdk_args_have_vdev(void)
 	return false;
 }
 
+/* true if the DPDK arguments add one of DPDK's socket PMDs (AF_XDP, AF_PACKET) */
+bool dpdk_args_have_socket_vdev(void)
+{
+	int i;
+
+	for (i = 0; i < dpdk_argc; i++) {
+		if (!strncmp(dpdk_argv[i], "--vdev=net_af_xdp",
+			     strlen("--vdev=net_af_xdp")) ||
+		    !strncmp(dpdk_argv[i], "--vdev=net_af_packet",
+			     strlen("--vdev=net_af_packet")))
+			return true;
+	}
+	return false;
+}
+
 /*
  * Initializes a given port using global settings and with the RX buffers
  * coming from the mbuf_pool passed as a parameter.
@@ -172,6 +187,10 @@ static inline int dpdk_port_init(uint8_t port, struct rte_mempool *mbuf_pool)
 	 * runtimes compute checksums, as with that backend.
 	 */
 	if (dp_is_socket_pmd()) {
+		/* their max MTU is the socket's frame size (1500 for AF_PACKET,
+		 * ~3.5K for AF_XDP), below the jumbo MTU asked of real NICs; the
+		 * benchmarks run at MTU 1500 */
+		port_conf.rxmode.mtu = RTE_ETHER_MTU;
 		port_conf.rxmode.offloads &= dev_info.rx_offload_capa;
 		port_conf.txmode.offloads &= dev_info.tx_offload_capa;
 		port_conf.rx_adv_conf.rss_conf.rss_hf &=

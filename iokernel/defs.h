@@ -523,9 +523,14 @@ extern int pin_thread(pid_t tid, int core);
 
 /* Constants are validated in rx.c */
 // align_up(64 obj hdr + 128 mbuf + 24 priv + 128 headroom + 9018 len, 64)
-#define RX_ELT_SIZE	9408
-#define RX_ELT_PER_PAGE	(PGSIZE_2MB / RX_ELT_SIZE)
+#define RX_ELT_SIZE_JUMBO	9408
 #define RX_OBJ_HDR_SZ	64
+/* RX mempool element size: RX_ELT_SIZE_JUMBO, or smaller for DPDK's socket
+ * PMDs, whose AF_XDP UMEM chunks must fit in a 4 KB page on Linux < 6.6 */
+extern unsigned int rx_elt_size;
+#define RX_ELT_SIZE	rx_elt_size
+#define RX_ELT_PER_PAGE	(PGSIZE_2MB / rx_elt_size)
+extern bool dpdk_args_have_socket_vdev(void);
 
 static inline struct rte_mbuf *mbuf_from_addr(shmptr_t shmp)
 {

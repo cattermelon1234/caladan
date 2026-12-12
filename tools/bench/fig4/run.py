@@ -170,6 +170,8 @@ sudo ip link set dev $IF xdp off 2>/dev/null
 sudo ethtool -N $IF delete 100 2>/dev/null
 sudo ethtool -X $IF default
 sudo ip link set dev $IF mtu 1500
+# AF_PACKET leaves packets in the kernel's path too; don't let it forward them
+sudo sysctl -qw net.ipv4.ip_forward=0
 sudo ethtool -C $IF adaptive-rx on adaptive-tx on rx-usecs 8 rx-frames 128 \
 	tx-usecs 8 tx-frames 128 2>/dev/null
 true
