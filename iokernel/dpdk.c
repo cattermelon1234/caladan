@@ -44,7 +44,6 @@
 
 #include <base/log.h>
 
-#include "afxdp_hash.h"
 #include "defs.h"
 #include "sched.h"
 
@@ -183,7 +182,7 @@ static inline int dpdk_port_init(uint8_t port, struct rte_mempool *mbuf_pool)
 			cfg.tx_offloads_disabled = iok_info->no_tx_offloads = true;
 		/* local traffic would need a software loopback like afxdp.c's */
 		cfg.allow_loopback = false;
-		afxdp_publish_rss_key(iok_info);
+		dp_publish_sw_rss_key();
 		log_info("dpdk: %s PMD: rx offloads 0x%" PRIx64
 			 " tx offloads 0x%" PRIx64 " rss_hf 0x%" PRIx64,
 			 dev_info.driver_name, port_conf.rxmode.offloads, port_conf.txmode.offloads,

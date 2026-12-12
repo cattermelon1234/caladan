@@ -408,6 +408,9 @@ static inline bool dp_is_socket_pmd(void)
 	return dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_XDP_PMD ||
 	       dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_PACKET_PMD;
 }
+
+/* publishes afxdp_hash.h's software RSS key to runtimes (sw_rss.c) */
+extern void dp_publish_sw_rss_key(void);
 extern struct iokernel_info *iok_info;
 
 /*
