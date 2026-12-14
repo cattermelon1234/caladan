@@ -173,6 +173,9 @@ void dataplane_loop(void)
 	bool log_stats = dp_is_socket_pmd();
 	uint64_t next_log_time = microtime();
 
+	if (log_stats)
+		log_info("main: logging ethdev stats every 5 s");
+
 	if (rte_eth_dev_socket_id(dp.port) > 0
 			&& rte_eth_dev_socket_id(dp.port) != (int) rte_socket_id())
 		log_warn("main: port %u is on remote NUMA node to polling thread.\n\t"

@@ -320,7 +320,7 @@ echo "=== NET_RX/NET_TX softirqs on cpu9 cpu10"
 for t in NET_RX NET_TX; do
 	echo "$t $(grep " $t:" $B/softirq.after | awk '{print $11, $12}') before $(grep " $t:" $B/softirq.before | awk '{print $11, $12}')"
 done
-echo "=== eth stats (socket PMDs)"; grep -A3 "^eth stats" $B/iok.log | tail -4
+echo "=== eth stats (socket PMDs)"; grep "eth stats" $B/iok.log | tail -2
 echo "=== iok.log"; cat $B/iok.log
 echo "=== mc.log"; grep -vE "thread: created" $B/mc.log | tail -40
 echo "=== stream.log"; tail -20 $B/stream.log 2>/dev/null

@@ -306,13 +306,10 @@ void dpdk_print_eth_stats(void)
 		log_debug("dpdk: error getting eth stats");
 
 
-	fprintf(stderr, "eth stats for port %d at time %"PRIu64"\n", dp.port, microtime());
-	fprintf(stderr, "RX-packets: %"PRIu64" RX-dropped: %"PRIu64" RX-bytes: %"PRIu64"\n",
-			stats.ipackets, stats.imissed, stats.ibytes);
-	fprintf(stderr,"TX-packets: %"PRIu64" TX-bytes: %"PRIu64"\n", stats.opackets,
-			stats.obytes);
-	fprintf(stderr,"RX-error: %"PRIu64" TX-error: %"PRIu64" RX-mbuf-fail: %"PRIu64"\n",
-			stats.ierrors, stats.oerrors, stats.rx_nombuf);
+	log_info("eth stats: rx %"PRIu64" rx-dropped %"PRIu64" tx %"PRIu64
+		 " rx-err %"PRIu64" tx-err %"PRIu64" rx-nombuf %"PRIu64,
+		 stats.ipackets, stats.imissed, stats.opackets, stats.ierrors,
+		 stats.oerrors, stats.rx_nombuf);
 }
 
 /*
