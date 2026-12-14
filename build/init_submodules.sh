@@ -40,11 +40,13 @@ cd ..
 
 echo building DPDK
 
-disable_driver='crypto/*,raw/*,baseband/*,net/af_packet,net/af_xdp,net/ark,net/atlantic,net/avp,net/axgbe,net/bnx2x,net/bonding,net/cnxk,net/cxgbe,net/dpaa,net/dpaa2,net/e1000,net/ena,net/enetc,net/enetfec,net/enic,net/fm10k,net/hinic,net/hns3,net/iavf,net/ice,net/igc,net/ionic,net/ipn3ke,net/kni,net/liquidio,net/memif,net/mlx4,net/mvneta,net/mvpp2,net/nfb,net/nfp,net/ngbe,net/octeontx,net/octeontx_ep,net/pcap,net/pfe,net/qede,net/sfc,net/softnic,net/thunderx,net/txgbe,net/vhost,net/virtio,net/vmxnet3'
+disable_driver='crypto/*,raw/*,baseband/*,net/af_packet,net/ark,net/atlantic,net/avp,net/axgbe,net/bnx2x,net/bonding,net/cnxk,net/cxgbe,net/dpaa,net/dpaa2,net/e1000,net/ena,net/enetc,net/enetfec,net/enic,net/fm10k,net/hinic,net/hns3,net/iavf,net/ice,net/igc,net/ionic,net/ipn3ke,net/kni,net/liquidio,net/memif,net/mlx4,net/mvneta,net/mvpp2,net/nfb,net/nfp,net/ngbe,net/octeontx,net/octeontx_ep,net/pcap,net/pfe,net/qede,net/sfc,net/softnic,net/thunderx,net/txgbe,net/vhost,net/virtio,net/vmxnet3'
 
 export EXTRA_CFLAGS=-I$PWD/rdma-core/build/include
 export EXTRA_LDFLAGS=-L$PWD/rdma-core/build/lib
-export PKG_CONFIG_PATH=$PWD/rdma-core/build/lib/pkgconfig
+# libxdp/libbpf (tools/af_xdp_probe/cloudlab/install_libxdp.sh) let meson build
+# net_af_xdp, DPDK's AF_XDP PMD; without them meson skips that driver
+export PKG_CONFIG_PATH=$PWD/rdma-core/build/lib/pkgconfig:/usr/local/lib/pkgconfig
 
 #if lspci | grep -q 'ConnectX-3'; then
 #  rm -f dpdk/drivers/net/mlx4/mlx4_custom.h

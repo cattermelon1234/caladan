@@ -13,6 +13,7 @@
 #include <iokernel/queue.h>
 #include <iokernel/shm.h>
 
+#include <net/toeplitz.h>
 #include "defs.h"
 #include "sched.h"
 
@@ -114,6 +115,29 @@ static bool azure_arp_response(struct rte_mbuf *buf)
 	return rte_eth_tx_burst(dp.port, 0, &buf, 1) == 1;
 }
 
+/*
+ * Software flow hash for devices without an RSS hash (DPDK's AF_XDP PMD).
+ * Same inputs, order and key as afxdp_flow_hash() in afxdp_hash.h, so flows
+ * land on the same kthreads as with the native AF_XDP backend.
+ */
+static uint32_t rx_sw_hash(struct rte_mbuf *buf, struct rte_ipv4_hdr *ip)
+{
+	uint32_t ihl = (ip->version_ihl & 0xf) * 4;
+	uint16_t sport = 0, dport = 0, ports[2];
+
+	if ((ip->next_proto_id == IPPROTO_TCP || ip->next_proto_id == IPPROTO_UDP) &&
+	    !(rte_be_to_cpu_16(ip->fragment_offset) &
+	      (RTE_IPV4_HDR_MF_FLAG | RTE_IPV4_HDR_OFFSET_MASK)) &&
+	    rte_pktmbuf_data_len(buf) >= sizeof(struct rte_ether_hdr) + ihl +
+					  sizeof(ports)) {
+		memcpy(ports, (char *)ip + ihl, sizeof(ports));
+		sport = rte_be_to_cpu_16(ports[0]);
+		dport = rte_be_to_cpu_16(ports[1]);
+	}
+	return toeplitz_hash(iok_info->rss_key, rte_be_to_cpu_32(ip->src_addr),
+			     rte_be_to_cpu_32(ip->dst_addr), sport, dport);
+}
+
 static void rx_one_pkt(struct rte_mbuf *buf)
 {
 	int ret, mark_id;
@@ -158,7 +182,10 @@ static void rx_one_pkt(struct rte_mbuf *buf)
 		iphdr = rte_pktmbuf_mtod_offset(buf, struct rte_ipv4_hdr *,
 			sizeof(*ptr_mac_hdr));
 		dst_ip = rte_be_to_cpu_32(iphdr->dst_addr);
-		if (unlikely(!(buf->ol_flags & RTE_MBUF_F_RX_RSS_HASH))) {
+		if (dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_XDP_PMD) {
+			buf->hash.rss = rx_sw_hash(buf, iphdr);
+			buf->ol_flags |= RTE_MBUF_F_RX_RSS_HASH;
+		} else if (unlikely(!(buf->ol_flags & RTE_MBUF_F_RX_RSS_HASH))) {
 			STAT_INC(RX_HASH_MISSING, 1);
 			log_warn_once("RSS hash missing for IP packet");
 		}

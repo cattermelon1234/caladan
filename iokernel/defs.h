@@ -29,6 +29,9 @@ enum {
 	// IOK_NET_MODE_DPDK_GVE,
 	IOK_NET_MODE_DPDK_MANA,
 	IOK_NET_MODE_DPDK_BNXT,
+	// DPDK's net_af_xdp PMD (an AF_XDP socket behind ethdev), for comparing
+	// against the native AF_XDP backend; no RSS hash, offloads or rte_flow.
+	IOK_NET_MODE_DPDK_AF_XDP_PMD,
 	// IOK_NET_MODE_DPDK_IXGBE,
 	// IOK_NET_MODE_DPDK_I40E,
 

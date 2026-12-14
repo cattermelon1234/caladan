@@ -454,6 +454,12 @@ bool afxdp_rx_poll(void)
  * Transmit
  */
 
+/* TX descriptors submitted to the ring that the kernel hasn't read yet */
+static inline uint32_t tx_unconsumed(void)
+{
+	return *ax.tx.producer - __atomic_load_n(ax.tx.consumer, __ATOMIC_ACQUIRE);
+}
+
 /* the kernel only sends TX ring entries when asked (XDP_USE_NEED_WAKEUP) */
 static void kick_tx(void)
 {
@@ -642,10 +648,13 @@ bool afxdp_tx_poll(void)
 	tx_submit(descs, n_desc);
 
 	/*
-	 * Kick while anything is in flight, not only after a submit: copy
-	 * mode sends a limited batch per syscall and leaves the rest queued.
+	 * Kick while the kernel has unread TX descriptors, not only after a
+	 * submit: copy mode sends a limited batch per syscall and leaves the
+	 * rest queued. Frames that were sent but not yet completed don't need
+	 * a kick, and in copy mode needs_wakeup is always set, so kicking on
+	 * them would make a futile syscall on every loop iteration.
 	 */
-	if (ax.count[FRAME_TX_KERNEL] && xsk_ring_prod__needs_wakeup(&ax.tx))
+	if (tx_unconsumed() && xsk_ring_prod__needs_wakeup(&ax.tx))
 		kick_tx();
 
 	return work_done || n_pulled > 0;

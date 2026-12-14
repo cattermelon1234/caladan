@@ -117,8 +117,8 @@ grep -q '^CONFIG_AF_XDP=' build/config && sed -i 's/^CONFIG_AF_XDP=n$/CONFIG_AF_
   || echo 'CONFIG_AF_XDP=y' >> build/config
 grep '^CONFIG_' build/config
 
-make submodules                                     # DPDK, rdma-core, SPDK, PCM (long)
 ./tools/af_xdp_probe/cloudlab/install_libxdp.sh     # libxdp 1.4.2 + libbpf into /usr/local
+make submodules                                     # DPDK (incl. its net_af_xdp PMD), rdma-core, SPDK, PCM (long)
 export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig     # every make below needs it (libxdp)
 make -j"$(nproc)"                                   # iokerneld + libbase/libnet/libruntime
 (cd ksched && make -j"$(nproc)")
