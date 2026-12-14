@@ -168,9 +168,10 @@ static void dataplane_loop_afxdp(void)
 void dataplane_loop(void)
 {
 	bool work_done;
-#if 0
+	/* socket PMDs (AF_PACKET, DPDK's AF_XDP) drop in the kernel when their
+	 * ring is full; log ethdev stats so those drops (imissed) are visible */
+	bool log_stats = dp_is_socket_pmd();
 	uint64_t next_log_time = microtime();
-#endif
 
 	if (rte_eth_dev_socket_id(dp.port) > 0
 			&& rte_eth_dev_socket_id(dp.port) != (int) rte_socket_id())
@@ -207,12 +208,10 @@ void dataplane_loop(void)
 
 		STAT_INC(LOOPS, 1);
 
-#if 0
-		if (microtime() > next_log_time) {
+		if (unlikely(log_stats) && microtime() > next_log_time) {
 			dpdk_print_eth_stats();
-			next_log_time += LOG_INTERVAL_US;
+			next_log_time += 5 * LOG_INTERVAL_US;
 		}
-#endif
 	}
 }
 

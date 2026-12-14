@@ -96,6 +96,20 @@ VARIANTS = {
     "dpdk-afpacket": dict(
         iok=f"-- --vdev=net_af_packet0,iface={IFACE},qpairs=1",
         nic="copy"),
+    # AF_PACKET diagnosis. The PMD's rings default to 512 frames; framecnt
+    # raises both RX and TX. "copy-xps0" also maps every CPU to TX queue 0:
+    # by default the kernel picks the TX queue from the sending CPU (the
+    # iokernel's, queue 10), so TX completion interrupts land outside
+    # IRQ_CPU, while AF_XDP copy mode sends on its bound queue 0.
+    "dpdk-afpacket-ring4k": dict(
+        iok=f"-- --vdev=net_af_packet0,iface={IFACE},qpairs=1,framecnt=4096",
+        nic="copy"),
+    "dpdk-afpacket-xps0": dict(
+        iok=f"-- --vdev=net_af_packet0,iface={IFACE},qpairs=1",
+        nic="copy-xps0"),
+    "dpdk-afpacket-ring4k-xps0": dict(
+        iok=f"-- --vdev=net_af_packet0,iface={IFACE},qpairs=1,framecnt=4096",
+        nic="copy-xps0"),
 }
 CORE_VARIANTS = ["dpdk", "afxdp-copy", "afxdp-copy-bpf", "afxdp-zc",
                  "afxdp-zc-bpf"]
@@ -166,6 +180,11 @@ wait_log() {{  # file pattern seconds
 """
 
 
+# every CPU sends on TX queue 0 (whose completion IRQ is pinned to IRQ_CPU)
+XPS_TO_Q0 = """for q in /sys/class/net/$IF/queues/tx-*; do echo 0 | sudo tee $q/xps_cpus > /dev/null; done
+echo fffff | sudo tee /sys/class/net/$IF/queues/tx-0/xps_cpus > /dev/null"""
+
+
 def server_reset():
     return COMMON + """
 stop_all
@@ -173,6 +192,8 @@ sudo ip link set dev $IF xdp off 2>/dev/null
 sudo ethtool -N $IF delete 100 2>/dev/null
 sudo ethtool -X $IF default
 sudo ip link set dev $IF mtu 1500
+# the driver's default XPS: CPU i sends on TX queue i (copy-xps0 changes it)
+for i in $(seq 0 19); do printf '%x' $((1 << i)) | sudo tee /sys/class/net/$IF/queues/tx-$i/xps_cpus > /dev/null; done
 sudo ethtool -C $IF adaptive-rx on adaptive-tx on rx-usecs 8 rx-frames 128 \
 	tx-usecs 8 tx-frames 128 2>/dev/null
 true
@@ -184,6 +205,7 @@ def server_start(variant, antagonist, coalesce="default"):
     nic = {
         "dpdk": "",
         "copy": "sudo ethtool -X $IF equal 1",
+        "copy-xps0": ("sudo ethtool -X $IF equal 1\n" + XPS_TO_Q0),
         "zc": ("sudo ethtool -K $IF ntuple on\n"
                "sudo ethtool -N $IF flow-type ether dst "
                "$(cat /sys/class/net/$IF/address) action 20 loc 100"),
@@ -209,6 +231,7 @@ cd $C
 sudo nohup ./iokerneld ias {SERVER_CORES} {v['iok']} > $B/iok.log 2>&1 < /dev/null &
 wait_log $B/iok.log "running .*dataplane" 60
 sudo ethtool -S $IF > $B/ethtool.before
+cat /proc/interrupts > $B/irq.before; cat /proc/softirqs > $B/softirq.before
 nohup $HOME/apps/memcached/memcached $B/memcached.config {MEMCACHED_ARGS} \\
 	> $B/mc.log 2>&1 < /dev/null &
 wait_log $B/mc.log "spawning {LC_THREADS} kthreads" 30
@@ -285,6 +308,19 @@ def loadgen_cmd(args, mpps, preload, leader_ip=None, peers=1, runtime=None):
 def server_collect():
     return COMMON + """
 sudo ethtool -S $IF > $B/ethtool.after
+cat /proc/interrupts > $B/irq.after; cat /proc/softirqs > $B/softirq.after
+echo "=== mlx5 irq delta (irq name cpu-affinity count)"
+grep "mlx5_comp[0-9]*@pci:0000:03:00.1" $B/irq.after | while read -r line; do
+	n=${line%%:*}; n=$(echo $n)
+	a=$(echo "$line" | awk '{s=0; for (i=2; i<=NF && $i ~ /^[0-9]+$/; i++) s+=$i; print s}')
+	b=$(grep "^ *$n:" $B/irq.before | awk '{s=0; for (i=2; i<=NF && $i ~ /^[0-9]+$/; i++) s+=$i; print s}')
+	[ "$a" != "$b" ] && echo "$n $(echo "$line" | grep -o 'mlx5_comp[0-9]*') cpu$(cat /proc/irq/$n/smp_affinity_list) $((a - b))" || true
+done
+echo "=== NET_RX/NET_TX softirqs on cpu9 cpu10"
+for t in NET_RX NET_TX; do
+	echo "$t $(grep " $t:" $B/softirq.after | awk '{print $11, $12}') before $(grep " $t:" $B/softirq.before | awk '{print $11, $12}')"
+done
+echo "=== eth stats (socket PMDs)"; grep -A3 "^eth stats" $B/iok.log | tail -4
 echo "=== iok.log"; cat $B/iok.log
 echo "=== mc.log"; grep -vE "thread: created" $B/mc.log | tail -40
 echo "=== stream.log"; tail -20 $B/stream.log 2>/dev/null
