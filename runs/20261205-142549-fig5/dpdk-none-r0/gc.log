@@ -1,0 +1,65 @@
+CPU 14| <5> thread: created thread 0 [tid: 91225]
+CPU 14| <5> cpu: detected 20 cores, 1 nodes (1 with mem)
+[  0.000540] CPU 14| <5> loading configuration from '/users/bling212/bench/gc.config'
+[  0.000591] CPU 14| <5> cfg: provisioned 16 cores (0 guaranteed, 16 burstable, 0 spinning)
+[  0.000598] CPU 14| <5> cfg: task is best effort (BE)
+[  0.000603] CPU 14| <5> cfg: THRESH_QD: 10, THRESH_HT: 0 THRESH_QUANTUM: 100
+[  0.000608] CPU 14| <5> cfg: storage disabled, directpath disabled, transparent hugepages disabled
+[  0.000618] CPU 14| <5> process pid: 91225
+[  0.019467] CPU 14| <5> shm: using 71303168 bytes
+[  0.019510] CPU 14| <2> uintr: unavailable
+[  0.019519] CPU 14| <5> net: started network stack
+[  0.019524] CPU 14| <5> net: using the following configuration:
+[  0.019530] CPU 14| <5>   addr:	192.168.1.101
+[  0.019536] CPU 14| <5>   netmask:	255.255.255.0
+[  0.019541] CPU 14| <5>   gateway:	192.168.1.1
+[  0.019546] CPU 14| <5>   mac:		9C:DC:71:49:A8:81
+[  0.019551] CPU 14| <5>   mtu:		1500
+[  0.019556] CPU 14| <3> ****************************************************************************************
+[  0.019561] CPU 14| <3> *                           WARNING: DIRECTPATH DISABLED                               *
+[  0.019566] CPU 14| <3> *                                                                                      *
+[  0.019570] CPU 14| <3> *                        DO NOT USE FOR PERFORMANCE BENCHMARKS                         *
+[  0.019575] CPU 14| <3> *                                                                                      *
+[  0.019579] CPU 14| <3> ****************************************************************************************
+[  0.020384] CPU 14| <5> spawning 16 kthreads
+[  0.020514] CPU 06| <5> thread: created thread 1 [tid: 91229]
+[  0.020567] CPU 19| <5> thread: created thread 2 [tid: 91230]
+[  0.020690] CPU 18| <5> thread: created thread 3 [tid: 91231]
+[  0.020750] CPU 07| <5> thread: created thread 4 [tid: 91232]
+[  0.020805] CPU 02| <5> thread: created thread 5 [tid: 91233]
+[  0.021377] CPU 03| <5> thread: created thread 6 [tid: 91234]
+[  0.021442] CPU 15| <5> thread: created thread 7 [tid: 91235]
+[  0.022019] CPU 19| <5> thread: created thread 8 [tid: 91236]
+[  0.022024] CPU 01| <5> thread: created thread 9 [tid: 91237]
+[  0.022293] CPU 14| <5> thread: created thread 10 [tid: 91238]
+[  0.022319] CPU 09| <5> thread: created thread 11 [tid: 91239]
+[  0.023057] CPU 13| <5> thread: created thread 12 [tid: 91240]
+[  0.023362] CPU 06| <5> thread: created thread 14 [tid: 91242]
+[  0.023752] CPU 16| <5> thread: created thread 13 [tid: 91241]
+[  0.023834] CPU 14| <5> thread: created thread 15 [tid: 91243]
+clock 1796504727936994561 67090945499562300 2394
+config threads=16 heap_mb=1024 gc_every_mb=512 work_iters=2000 alloc_objs=4 shmkey=292
+gc 1 start 1796504731575268340 67090954211049156
+gc 1 mark_done 1796504731717784256 67090954552287570
+gc 1 end 1796504731770994518 67090954679694132
+gc 2 start 1796504735399641395 67090963368092736
+gc 2 mark_done 1796504735535327751 67090963692978760
+gc 2 end 1796504735584752594 67090963811322168
+gc 3 start 1796504739163100977 67090972379285992
+gc 3 mark_done 1796504739302337076 67090972712673072
+gc 3 end 1796504739354474672 67090972837509792
+gc 4 start 1796504743063460649 67090981718274636
+gc 4 mark_done 1796504743211516483 67090982072776884
+gc 4 end 1796504743261764432 67090982193090326
+gc 5 start 1796504747172004146 67090991555732420
+gc 5 mark_done 1796504747320885095 67090991912212336
+gc 5 end 1796504747374419078 67090992040392680
+gc 6 start 1796504751272376509 67091001373627912
+gc 6 mark_done 1796504751422614226 67091001733354872
+gc 6 end 1796504751473873557 67091001856090411
+gc 7 start 1796504755388237640 67091011228607872
+gc 7 mark_done 1796504755538811267 67091011589140843
+gc 7 end 1796504755592591221 67091011717910612
+gc 8 start 1796504759533494155 67091021153973408
+gc 8 mark_done 1796504759686232389 67091021519688832
+gc 8 end 1796504759736831644 67091021640843616

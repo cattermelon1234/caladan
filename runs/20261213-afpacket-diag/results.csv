@@ -1,0 +1,65 @@
+variant,antagonist,rep,point,offered_mpps,target,actual,dropped,adherence,min,p50,p90,p99,p999,p9999,max,start_unix,start_tsc,note
+dpdk-afpacket,none,0,0,0.2,197826,193623,76390,99.80,19.0,203.0,349.0,inf,inf,inf,661.0,1797221864,7,
+dpdk-afpacket,none,0,1,0.4,200000,0,0,,,,,,,,,,,no responses
+dpdk-afpacket,none,0,2,0.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,3,0.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,4,1.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,5,1.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,6,1.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,7,1.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,8,1.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,9,2.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,10,2.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,11,2.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,12,2.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,13,2.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,14,3.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,15,3.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,0,0.2,197996,188219,177463,99.80,19.0,209.0,364.0,inf,inf,inf,673.0,1797223455,8,
+dpdk-afpacket-ring4k,none,0,1,0.4,200000,0,0,,,,,,,,,,,no responses
+dpdk-afpacket-ring4k,none,0,2,0.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,3,0.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,4,1.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,5,1.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,6,1.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,7,1.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,8,1.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,9,2.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,10,2.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,11,2.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,12,2.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,13,2.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,14,3.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k,none,0,15,3.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,0,0.2,197439,44288,2787949,99.79,18.0,inf,inf,inf,inf,inf,357.0,1797223662,30,
+dpdk-afpacket-xps0,none,0,1,0.4,200000,0,0,,,,,,,,,,,no responses
+dpdk-afpacket-xps0,none,0,2,0.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,3,0.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,4,1.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,5,1.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,6,1.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,7,1.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,8,1.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,9,2.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,10,2.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,11,2.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,12,2.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,13,2.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,14,3.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-xps0,none,0,15,3.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,0,0.2,197480,197480,0,99.81,16.0,87.0,127.0,150.0,268.0,338.0,443.0,1797223869,12,
+dpdk-afpacket-ring4k-xps0,none,0,1,0.4,396121,396121,0,99.82,16.0,110.0,565.0,39395.0,68449.0,85559.0,108117.0,1797223911,1,
+dpdk-afpacket-ring4k-xps0,none,0,2,0.6,595140,314855,5076202,99.82,30.0,7402812.0,inf,inf,inf,inf,14879489.0,1797223954,19,
+dpdk-afpacket-ring4k-xps0,none,0,3,0.8,,,,,,,,,,,,,,no result (loadgen failed; see point file)
+dpdk-afpacket-ring4k-xps0,none,0,4,1.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,5,1.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,6,1.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,7,1.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,8,1.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,9,2.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,10,2.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,11,2.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,12,2.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,13,2.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,14,3.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket-ring4k-xps0,none,0,15,3.2,,,,,,,,,,,,,,skipped: saturated

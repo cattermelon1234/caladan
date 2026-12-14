@@ -16,10 +16,17 @@ iokerneld
 /tools/bench/results/
 __pycache__/
 .DS_Store
-# runs/: keep plots and result tables; raw logs stay local
+# runs/: keep plots, result tables and every input the plot scripts read;
+# other raw logs (server, iokernel, per-point output) stay local
 /runs/**
 !/runs/**/
 !/runs/**/*.png
 !/runs/**/*.md
 !/runs/**/results.csv
 !/runs/**/meta.json
+# tools/bench/gc/plot.py inputs
+!/runs/**/loadgen.out
+!/runs/**/gc.log
+!/runs/**/shmq.log
+# keeps failed runs visible to the plots ("no latency windows")
+!/runs/**/.gitkeep
