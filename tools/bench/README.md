@@ -18,6 +18,7 @@ Backends (`VARIANTS` in `fig4/run.py`):
 | `afxdp-zc` | `afxdp IFACE 20 zc` | AF_XDP zero-copy (mlx5 exposes zero-copy queues at `20 + channel`) |
 | `afxdp-zc-bpf` | `afxdp IFACE 20 zc bpfhash` | zero-copy plus XDP parse + hash |
 | `afxdp-*-rings16k` | `... rings 16384` | larger Fill/RX rings |
+| `afxdp-copy-txthread` | `afxdp IFACE 0 copy txthread 19` | copy mode with the TX kicks (and the kernel's send work) on CPU 19 instead of the dataplane core |
 
 The whole flow runs from one controller machine (a laptop is fine) that
 reaches the nodes over SSH on their management network. Nothing needs to be

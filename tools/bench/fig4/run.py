@@ -79,6 +79,10 @@ VARIANTS = {
     "afxdp-zc-bpf": dict(iok=f"afxdp {IFACE} 20 zc bpfhash", nic="zc"),
     "afxdp-copy-rings16k": dict(iok=f"afxdp {IFACE} 0 copy rings 16384", nic="copy"),
     "afxdp-zc-rings16k": dict(iok=f"afxdp {IFACE} 20 zc rings 16384", nic="zc"),
+    # copy mode with the TX kicks on CPU 19, the one hyperthread no variant
+    # gives to applications (CPU 9's sibling, so it shares a core with the
+    # NIC interrupt)
+    "afxdp-copy-txthread": dict(iok=f"afxdp {IFACE} 0 copy txthread 19", nic="copy"),
     # DPDK's own AF_XDP PMD behind ethdev (stock DPDK path, no native
     # backend): same queues and NIC setup as the native variants. busy_budget=0
     # turns off the PMD's preferred busy polling, which the native backend

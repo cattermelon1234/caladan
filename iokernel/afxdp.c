@@ -34,6 +34,8 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <net/if.h>
+#include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -115,6 +117,7 @@ struct afxdp_stats {
 	uint64_t	tx_completed;	/* reclaimed from the Completion ring */
 	uint64_t	tx_wakeups;
 	uint64_t	tx_wakeup_errors;
+	uint64_t	tx_thread_kicks; /* txthread: kicks made by the TX thread */
 	uint64_t	tx_bad_len;	/* runtime packet too short or too long */
 	uint64_t	tx_bad_comp;	/* Completion entry not an in-flight frame */
 	uint64_t	tx_compl_drops;	/* runtime completion queues were full */
@@ -145,6 +148,13 @@ static struct {
 	uint32_t		tx_free_list[AFXDP_NR_TX_FRAMES];
 	uint32_t		count[FRAME_NR_STATES];
 	struct afxdp_frame	frames[AFXDP_NR_FRAMES];
+
+	/* txthread mode only */
+	pthread_t		tx_thread;
+	bool			tx_thread_running;
+	volatile bool		tx_thread_stop;
+	uint64_t		tx_thread_kicks;	/* written by the TX thread */
+	uint64_t		tx_thread_errors;	/* written by the TX thread */
 
 	struct afxdp_stats	stats;
 	struct afxdp_stats	logged;
@@ -454,21 +464,88 @@ bool afxdp_rx_poll(void)
  * Transmit
  */
 
-/* TX descriptors submitted to the ring that the kernel hasn't read yet */
+/*
+ * TX descriptors submitted to the ring that the kernel hasn't read yet.
+ * Safe from the TX thread too: it only reads the two shared indices.
+ */
 static inline uint32_t tx_unconsumed(void)
 {
-	return *ax.tx.producer - __atomic_load_n(ax.tx.consumer, __ATOMIC_ACQUIRE);
+	return __atomic_load_n(ax.tx.producer, __ATOMIC_ACQUIRE) -
+	       __atomic_load_n(ax.tx.consumer, __ATOMIC_ACQUIRE);
+}
+
+static inline bool tx_kick_errno_ok(int err)
+{
+	/* these are expected transient results per the kernel docs */
+	return err == EBUSY || err == EAGAIN || err == ENOBUFS ||
+	       err == ENETDOWN;
 }
 
 /* the kernel only sends TX ring entries when asked (XDP_USE_NEED_WAKEUP) */
 static void kick_tx(void)
 {
 	ax.stats.tx_wakeups++;
-	/* these are expected transient results per the kernel docs */
 	if (sendto(ax.fd, NULL, 0, MSG_DONTWAIT, NULL, 0) < 0 &&
-	    errno != EBUSY && errno != EAGAIN && errno != ENOBUFS &&
-	    errno != ENETDOWN)
+	    !tx_kick_errno_ok(errno))
 		ax.stats.tx_wakeup_errors++;
+}
+
+/*
+ * txthread mode: a thread on its own CPU makes the TX kicks, so the kernel's
+ * send work (in copy mode, skb allocation and the driver's xmit for every
+ * packet) runs there instead of on the dataplane core. It busy-polls the TX
+ * ring indices and never touches the frame ledger or the other rings.
+ */
+static void *tx_thread_main(void *arg)
+{
+	while (!ax.tx_thread_stop) {
+		if (!tx_unconsumed() || !xsk_ring_prod__needs_wakeup(&ax.tx)) {
+			cpu_relax();
+			continue;
+		}
+		ax.tx_thread_kicks++;
+		if (sendto(ax.fd, NULL, 0, MSG_DONTWAIT, NULL, 0) < 0 &&
+		    !tx_kick_errno_ok(errno))
+			ax.tx_thread_errors++;
+	}
+	return NULL;
+}
+
+static int start_tx_thread(void)
+{
+	cpu_set_t set;
+	int ret;
+
+	if (afxdp_cfg.tx_thread_cpu < 0)
+		return 0;
+
+	ret = pthread_create(&ax.tx_thread, NULL, tx_thread_main, NULL);
+	if (ret) {
+		log_err("afxdp: failed to create the TX thread: %s",
+			strerror(ret));
+		return -ret;
+	}
+	ax.tx_thread_running = true;
+
+	CPU_ZERO(&set);
+	CPU_SET(afxdp_cfg.tx_thread_cpu, &set);
+	ret = pthread_setaffinity_np(ax.tx_thread, sizeof(set), &set);
+	if (ret) {
+		log_err("afxdp: failed to pin the TX thread to CPU %d: %s",
+			afxdp_cfg.tx_thread_cpu, strerror(ret));
+		return -ret;
+	}
+	pthread_setname_np(ax.tx_thread, "afxdp-tx");
+	return 0;
+}
+
+static void stop_tx_thread(void)
+{
+	if (!ax.tx_thread_running)
+		return;
+	ax.tx_thread_stop = true;
+	pthread_join(ax.tx_thread, NULL);
+	ax.tx_thread_running = false;
 }
 
 /* moves frames the NIC has finished sending back to the TX free list */
@@ -654,7 +731,8 @@ bool afxdp_tx_poll(void)
 	 * a kick, and in copy mode needs_wakeup is always set, so kicking on
 	 * them would make a futile syscall on every loop iteration.
 	 */
-	if (tx_unconsumed() && xsk_ring_prod__needs_wakeup(&ax.tx))
+	if (!ax.tx_thread_running && tx_unconsumed() &&
+	    xsk_ring_prod__needs_wakeup(&ax.tx))
 		kick_tx();
 
 	return work_done || n_pulled > 0;
@@ -691,6 +769,7 @@ static void log_counts(const char *prefix)
 		 " bad_len=%" PRIu64 " bad_comp=%" PRIu64
 		 " compl_drops=%" PRIu64 " loopback=%" PRIu64
 		 " loopback_drops=%" PRIu64
+		 " txthread_kicks=%" PRIu64 " txthread_errors=%" PRIu64
 		 " | kernel tx_invalid=%" PRIu64 " tx_ring_empty=%" PRIu64,
 		 prefix, ax.stats.tx_packets, ax.stats.tx_bytes,
 		 ax.stats.tx_completed, ax.count[FRAME_TX_FREE],
@@ -698,6 +777,7 @@ static void log_counts(const char *prefix)
 		 ax.stats.tx_wakeup_errors, ax.stats.tx_bad_len,
 		 ax.stats.tx_bad_comp, ax.stats.tx_compl_drops,
 		 ax.stats.loopback, ax.stats.loopback_drops,
+		 ax.tx_thread_kicks, ax.tx_thread_errors,
 		 (uint64_t)ks.tx_invalid_descs,
 		 (uint64_t)ks.tx_ring_empty_descs);
 
@@ -723,6 +803,7 @@ void afxdp_log_stats(void)
 	if (now < ax.next_log_us)
 		return;
 	ax.next_log_us = now + ONE_SECOND;
+	ax.stats.tx_thread_kicks = ax.tx_thread_kicks;
 
 	if (!memcmp(&ax.stats, &ax.logged, sizeof(ax.stats)))
 		return;
@@ -750,6 +831,9 @@ bool afxdp_stop_requested(void)
 static void afxdp_teardown(void)
 {
 	int ret;
+
+	/* the TX thread uses the socket */
+	stop_tx_thread();
 
 	/* bpfhash: detach our program; libxdp only manages its own */
 	if (ax.prog_attached) {
@@ -1051,6 +1135,12 @@ int afxdp_init(void)
 	while (ax.count[FRAME_KERNEL] < ax.ring_size)
 		fill_refill();
 
+	ret = start_tx_thread();
+	if (ret) {
+		afxdp_teardown();
+		return ret;
+	}
+
 	/* there is no NIC checksum offload; runtimes compute checksums */
 	cfg.tx_offloads_disabled = iok_info->no_tx_offloads = true;
 
@@ -1072,6 +1162,9 @@ int afxdp_init(void)
 		 AFXDP_UMEM_SIZE >> 20, AFXDP_NR_RX_FRAMES, AFXDP_NR_TX_FRAMES,
 		 AFXDP_FRAME_SIZE, ax.ring_size, AFXDP_TX_RING_SIZE,
 		 AFXDP_COMP_RING_SIZE);
+	if (ax.tx_thread_running)
+		log_info("afxdp: TX kicks on a thread on CPU %d",
+			 afxdp_cfg.tx_thread_cpu);
 	log_info("afxdp: flow hash: %s", afxdp_cfg.bpf_hash ?
 		 "bpf (parsed and hashed by the XDP program)" : "software");
 	return 0;
