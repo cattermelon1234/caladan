@@ -1,0 +1,17 @@
+variant,antagonist,rep,point,offered_mpps,target,actual,dropped,adherence,min,p50,p90,p99,p999,p9999,max,start_unix,start_tsc,note
+dpdk-afpacket,none,0,0,0.2,197994,197994,0,99.80,14.0,208.0,314.0,380.0,466.0,9796.0,32795.0,1797063900,26,
+dpdk-afpacket,none,0,1,0.4,396744,396744,0,99.81,16.0,140.0,182.0,216.0,320.0,379.0,548.0,1797063943,1,
+dpdk-afpacket,none,0,2,0.6,596367,596367,0,99.82,15.0,183.0,229.0,312.0,450.0,591.0,804.0,1797063989,5,
+dpdk-afpacket,none,0,3,0.8,,,,,,,,,,,,,,no result (loadgen failed; see point file)
+dpdk-afpacket,none,0,4,1.0,,,,,,,,,,,,,,no result (loadgen failed; see point file)
+dpdk-afpacket,none,0,5,1.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,6,1.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,7,1.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,8,1.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,9,2.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,10,2.2,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,11,2.4,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,12,2.6,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,13,2.8,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,14,3.0,,,,,,,,,,,,,,skipped: saturated
+dpdk-afpacket,none,0,15,3.2,,,,,,,,,,,,,,skipped: saturated

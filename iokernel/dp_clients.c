@@ -185,8 +185,10 @@ static void dp_clients_add_client(struct proc *p)
 		goto fail;
 	}
 
-	/* AF_XDP has no DPDK device to map memory for or tag flows on */
-	if (!p->has_directpath && !cfg.af_xdp) {
+	/* AF_XDP (native, or DPDK's PMD) has no device to map memory for or
+	 * tag flows on */
+	if (!p->has_directpath && !cfg.af_xdp &&
+	    dp.dataplane_mode != IOK_NET_MODE_DPDK_AF_XDP_PMD) {
 		ret = do_dpdk_dma_map(p->region.base, p->region.len,
 			              proc_pgsize(p), p->page_paddrs);
 		if (ret < 0) {
@@ -253,7 +255,8 @@ void dp_clients_remove_client(struct proc *p)
 			        "table in remove client");
 	}
 
-	if (!p->has_directpath && !cfg.af_xdp) {
+	if (!p->has_directpath && !cfg.af_xdp &&
+	    dp.dataplane_mode != IOK_NET_MODE_DPDK_AF_XDP_PMD) {
 		if (!p->attach_fail) {
 			do_dpdk_dma_unmap(p->region.base, p->region.len,
 				          proc_pgsize(p), p->page_paddrs);

@@ -34,9 +34,13 @@ PLOTTED = [
     ("afxdp-zc-bpf", "AF_XDP zero-copy + bpfhash", "#f47230"),
     ("afxdp-zc", "AF_XDP zero-copy", "#00b894"),
     ("afxdp-copy", "AF_XDP copy", "#f2a600"),
+    ("dpdk-afxdp-pmd-zc", "DPDK AF_XDP PMD zero-copy", "#8e5cd9"),
+    ("dpdk-afxdp-pmd-copy", "DPDK AF_XDP PMD copy", "#d6457a"),
+    ("dpdk-afpacket", "DPDK AF_PACKET PMD", "#7a7a7a"),
 ]
 ALL_VARIANTS = ["dpdk", "afxdp-zc-bpf", "afxdp-zc", "afxdp-zc-rings16k",
-                "afxdp-copy", "afxdp-copy-bpf", "afxdp-copy-rings16k"]
+                "afxdp-copy", "afxdp-copy-bpf", "afxdp-copy-rings16k",
+                "dpdk-afxdp-pmd-zc", "dpdk-afxdp-pmd-copy", "dpdk-afpacket"]
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
 
 
@@ -163,18 +167,25 @@ def plot(sweeps, coalesce, out):
     axes[0].set_ylim(bottom=0)
     place_labels(fig, axes[0], ends)
     handles, labels = axes[1].get_legend_handles_labels()
+    # grow the figure by one strip per legend row so the legend never
+    # overlaps the axis labels
+    rows = -(-len(labels) // 4)
+    legend_in = 0.22 * rows + 0.15
+    height = 4.8 + legend_in
+    fig.set_size_inches(12, height)
     fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False,
-               fontsize=8.5, labelcolor=TEXT, bbox_to_anchor=(0.5, -0.02))
+               fontsize=8, labelcolor=TEXT, bbox_to_anchor=(0.5, 0.005),
+               columnspacing=1.2, handlelength=2.2)
     setting = ("AF_XDP interrupt batching off" if coalesce == "off" else
                "AF_XDP with the driver's default interrupt batching")
     fig.suptitle(f"memcached latency vs. load per I/O backend ({setting})",
                  color=TEXT, fontsize=12, x=0.01, ha="left")
-    fig.text(0.01, 0.905,
+    fig.text(0.01, 1 - 0.46 / height,
              "Solid: alone. Dashed: with stream-DRAM. Clean points only "
-             "(no drops, client adherence ≥ 99%). 1 repetition, 1 client; "
-             "DPDK and zero-copy + bpfhash reach the client's ~3 Mpps limit.",
+             "(no drops, client adherence ≥ 99%). 1 repetition per sweep; "
+             "the sweep stops at 3.2 Mpps, so lines ending there did not saturate.",
              color=TEXT2, fontsize=8.5)
-    fig.tight_layout(rect=(0, 0.08, 1, 0.9))
+    fig.tight_layout(rect=(0, (legend_in + 0.1) / height, 1, 1 - 0.5 / height))
     path = os.path.join(out, f"fig4-{coalesce}.png")
     fig.savefig(path, facecolor="white")
     plt.close(fig)

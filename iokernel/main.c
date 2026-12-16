@@ -222,23 +222,24 @@ static void print_usage(void)
 	printf("\tsimple: a simplified scheduler policy intended for testing\n");
 	printf("\tias: the Caladan scheduler policy (manages CPU interference)\n");
 	printf("\tnuma: an incomplete and experimental policy for NUMA architectures\n");
-	printf("options include: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] (AF_XDP instead\n"
-	       "\tof DPDK; bpfhash parses and hashes packets in an XDP program; rings sets\n"
-	       "\tthe Fill and RX ring size, default 4096)\n");
+	printf("options include: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] [txthread CPU]\n"
+	       "\t(AF_XDP instead of DPDK; bpfhash parses and hashes packets in an XDP\n"
+	       "\tprogram; rings sets the Fill and RX ring size, default 4096; txthread\n"
+	       "\tmakes the TX kicks from a thread pinned to CPU)\n");
 }
 
 /*
- * parses "afxdp IFACE QUEUE copy|zc [bpfhash] [rings N]" (options in any
+ * parses "afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] [txthread CPU]" (options in any
  * order); returns the number of arguments used
  */
 static int parse_afxdp_args(int argc, char *argv[], int i)
 {
 	char *end;
-	unsigned long queue, rings;
+	unsigned long queue, rings, cpu;
 	int n;
 
 	if (i + 3 >= argc) {
-		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N]\n");
+		fprintf(stderr, "usage: afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] [txthread CPU]\n");
 		return -EINVAL;
 	}
 
@@ -264,6 +265,7 @@ static int parse_afxdp_args(int argc, char *argv[], int i)
 	}
 
 	cfg.af_xdp = true;
+	afxdp_cfg.tx_thread_cpu = -1;
 
 	for (n = 4; i + n < argc; n++) {
 		if (!strcmp(argv[i + n], "bpfhash")) {
@@ -279,6 +281,17 @@ static int parse_afxdp_args(int argc, char *argv[], int i)
 				return -EINVAL;
 			}
 			afxdp_cfg.ring_size = rings;
+			n++;
+		} else if (!strcmp(argv[i + n], "txthread") && i + n + 1 < argc) {
+			errno = 0;
+			cpu = strtoul(argv[i + n + 1], &end, 10);
+			if (errno || end == argv[i + n + 1] || *end ||
+			    cpu >= CPU_SETSIZE || argv[i + n + 1][0] == '-') {
+				fprintf(stderr, "afxdp: invalid txthread CPU: %s\n",
+					argv[i + n + 1]);
+				return -EINVAL;
+			}
+			afxdp_cfg.tx_thread_cpu = cpu;
 			n++;
 		} else {
 			break;

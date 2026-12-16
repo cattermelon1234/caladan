@@ -1,0 +1,81 @@
+{
+  "args": {
+    "variants": "dpdk,afxdp-zc-bpf,afxdp-zc,afxdp-copy,dpdk-afxdp-pmd-zc,dpdk-afxdp-pmd-copy,dpdk-afpacket",
+    "antagonists": "none,streamdram",
+    "clients": "node1,node2",
+    "mpps": 3.2,
+    "points": 16,
+    "runtime": 20,
+    "conns": 400,
+    "nvalues": 32000000,
+    "stop_after": 2,
+    "coalesce": "default",
+    "reps": 1,
+    "label": "fig4-pmd",
+    "out": "/Users/brian/Documents/caladan/caladan-pmd/tools/bench/results"
+  },
+  "loads_mpps": [
+    0.2,
+    0.4,
+    0.6,
+    0.8,
+    1.0,
+    1.2,
+    1.4,
+    1.6,
+    1.8,
+    2.0,
+    2.2,
+    2.4,
+    2.6,
+    2.8,
+    3.0,
+    3.2
+  ],
+  "started": "20261211-205408",
+  "git_head": "18b5a6732b266e6587bdc7d67e3d8ae2af99cbe1",
+  "git_dirty": "",
+  "server_tune": "no_turbo=1 governors= 20 performance; thp=never cstate_holder=running irqbalance=inactive hugepages=5192 ksched=loaded kernel=5.15.0-203-generic\n",
+  "client_tune": {
+    "node1": "no_turbo=1 governors= 20 performance; thp=never cstate_holder=running irqbalance=inactive hugepages=5192 ksched=loaded kernel=5.15.0-203-generic\n",
+    "node2": "no_turbo=1 governors= 20 performance; thp=never cstate_holder=running irqbalance=inactive hugepages=5192 ksched=loaded kernel=5.15.0-203-generic\n"
+  },
+  "server_mac": "9c:dc:71:5f:97:51",
+  "server_cores": "0-8,10-18",
+  "irq_cpu": 9,
+  "lc_threads": 16,
+  "client_threads": 18,
+  "memcached_args": "-t 16 -U 11211 -p 11211 -c 32768 -m 32000 -b 32768 -o hashpower=25,no_hashexpand,lru_crawler,lru_maintainer,idle_timeout=0,slab_reassign",
+  "stream_dram_region": 5242880,
+  "variants": {
+    "dpdk": {
+      "iok": "nicpci 0000:03:00.1",
+      "nic": "dpdk"
+    },
+    "afxdp-zc-bpf": {
+      "iok": "afxdp ens1f1np1 20 zc bpfhash",
+      "nic": "zc"
+    },
+    "afxdp-zc": {
+      "iok": "afxdp ens1f1np1 20 zc",
+      "nic": "zc"
+    },
+    "afxdp-copy": {
+      "iok": "afxdp ens1f1np1 0 copy",
+      "nic": "copy"
+    },
+    "dpdk-afxdp-pmd-zc": {
+      "iok": "-- --vdev=net_af_xdp0,iface=ens1f1np1,start_queue=20,queue_count=1,busy_budget=0",
+      "nic": "zc"
+    },
+    "dpdk-afxdp-pmd-copy": {
+      "iok": "-- --vdev=net_af_xdp0,iface=ens1f1np1,start_queue=0,queue_count=1,force_copy=1,busy_budget=0",
+      "nic": "copy"
+    },
+    "dpdk-afpacket": {
+      "iok": "-- --vdev=net_af_packet0,iface=ens1f1np1,qpairs=1",
+      "nic": "copy"
+    }
+  },
+  "rustc": "rustc 1.102.0-nightly (cb1dc3302 2026-12-11)"
+}

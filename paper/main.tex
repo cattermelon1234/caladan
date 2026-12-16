@@ -1,0 +1,339 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Paper skeleton: Caladan's iokernel on AF_XDP.
+% Based on the USENIX 2019 template (usenix2019_v3.sty).
+%
+% Figures expected in the Overleaf project root (as generated in runs/):
+%   fig4-default.png        runs/20261212-fig4-pmd/fig4-pmd-final/
+%   fig4-peak-default.png   runs/20261212-fig4-pmd/fig4-pmd-final/
+%   gc-default.png          runs/plots/
+%   fig8b.png               runs/20261207-230956-fig8b/
+% Diagrams still to draw are \placeholder boxes; replace each with
+% \includegraphics once it exists.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass[letterpaper,twocolumn,10pt]{article}
+\usepackage{usenix2019_v3}
+
+\usepackage{tikz}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+
+% gray box standing in for a figure that hasn't been made yet
+\newcommand{\placeholder}[2][0.9\linewidth]{%
+  \fbox{\parbox[c][4cm][c]{#1}{\centering\small\color{gray} #2}}}
+% inline reminders; empty the body to hide them all
+\newcommand{\todo}[1]{{\color{red}[TODO: #1]}}
+
+\usepackage{filecontents}
+
+%-------------------------------------------------------------------------------
+\begin{filecontents}{\jobname.bib}
+%-------------------------------------------------------------------------------
+@InProceedings{caladan,
+  author    = {Fried, Joshua and Ruan, Zhenyuan and Ousterhout, Amy and Belay, Adam},
+  title     = {Caladan: Mitigating Interference at Microsecond Timescales},
+  booktitle = {USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = 2020
+}
+@InProceedings{shenango,
+  author    = {Ousterhout, Amy and Fried, Joshua and Behrens, Jonathan and Belay, Adam and Balakrishnan, Hari},
+  title     = {Shenango: Achieving High {CPU} Efficiency for Latency-sensitive Datacenter Workloads},
+  booktitle = {USENIX Symposium on Networked Systems Design and Implementation (NSDI)},
+  year      = 2019
+}
+@Misc{dpdk,
+  title = {Data Plane Development Kit},
+  note  = {\url{https://www.dpdk.org}}
+}
+@Misc{afxdp,
+  title = {{AF\_XDP} --- The {Linux} Kernel documentation},
+  note  = {\url{https://docs.kernel.org/networking/af_xdp.html}}
+}
+@InProceedings{xdp,
+  author    = {H{\o}iland-J{\o}rgensen, Toke and others},
+  title     = {The {eXpress Data Path}: Fast Programmable Packet Processing in the Operating System Kernel},
+  booktitle = {ACM CoNEXT},
+  year      = 2018
+}
+\end{filecontents}
+
+%-------------------------------------------------------------------------------
+\begin{document}
+%-------------------------------------------------------------------------------
+
+\date{}
+
+\title{\Large \bf Caladan Without Kernel Bypass:\\
+  Running the iokernel on {AF\_XDP} \todo{title}}
+
+\author{
+{\rm Brian Ling}\\
+\todo{Institution}
+} % end author
+
+\maketitle
+
+%-------------------------------------------------------------------------------
+\begin{abstract}
+%-------------------------------------------------------------------------------
+Caladan's iokernel depends on DPDK and directpath, which tie it to specific
+NICs and drivers. We replace its packet I/O with AF\_XDP. \todo{one sentence on
+the design}. \todo{one sentence on headline results: peak load vs.\ DPDK and
+vs.\ DPDK's own AF\_XDP driver}. \todo{one sentence on interference results}.
+\end{abstract}
+
+
+%-------------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+%-------------------------------------------------------------------------------
+
+Filler: Caladan~\cite{caladan} reallocates cores at microsecond timescales,
+but its iokernel needs kernel-bypass networking. \todo{motivation: where
+DPDK/directpath is unavailable or undesirable}.
+
+Filler: AF\_XDP~\cite{afxdp} offers a middle ground between kernel bypass and
+the socket API. \todo{the question this paper answers}.
+
+\todo{contributions list}
+\begin{itemize}
+  \item Filler: an AF\_XDP backend for the iokernel (\S\ref{sec:design}).
+  \item Filler: flow steering in eBPF that matches Caladan's RSS (\S\ref{sec:bpfhash}).
+  \item Filler: an evaluation against DPDK, DPDK's AF\_XDP and AF\_PACKET drivers (\S\ref{sec:eval}).
+\end{itemize}
+
+
+%-------------------------------------------------------------------------------
+\section{Background}
+\label{sec:background}
+%-------------------------------------------------------------------------------
+
+\subsection{Caladan and the iokernel}
+\label{sec:bg-caladan}
+Filler: describe the iokernel's role: a dedicated core that polls the NIC,
+steers packets to runtimes, and drives core allocation~\cite{shenango,caladan}.
+
+%---------------------------
+\begin{figure}[t]
+\centering
+\placeholder{Diagram: Caladan architecture. iokernel (control + dataplane
+cores), runtimes with kthreads, shared memory RX/TX queues, NIC.}
+\caption{\label{fig:caladan-arch} Caladan's architecture. \todo{caption}}
+\end{figure}
+%---------------------------
+
+\subsection{Kernel-bypass and kernel-assisted packet I/O}
+\label{sec:bg-io}
+Filler: DPDK~\cite{dpdk} and directpath bypass the kernel; XDP~\cite{xdp} and
+AF\_XDP run in the kernel's driver path; AF\_PACKET goes through the full
+receive stack.
+
+%---------------------------
+\begin{figure*}[t]
+\centering
+\placeholder[0.95\textwidth]{Diagram: RX/TX packet path for each backend,
+side by side. (a) DPDK + mlx5, (b) AF\_XDP zero-copy, (c) AF\_XDP copy,
+(d) AF\_PACKET. Mark where copies, skb allocation, and syscalls happen.}
+\caption{\label{fig:paths} Packet paths of the four I/O mechanisms we compare.
+\todo{caption}}
+\end{figure*}
+%---------------------------
+
+
+%-------------------------------------------------------------------------------
+\section{Design}
+\label{sec:design}
+%-------------------------------------------------------------------------------
+
+Filler: overview of the AF\_XDP backend and the goals it must meet (no changes
+to runtimes, same steering semantics, single dataplane core).
+
+%---------------------------
+\begin{figure}[t]
+\centering
+\placeholder{Diagram: AF\_XDP backend inside the iokernel. UMEM in the
+shared ingress region, fill/RX/TX/completion rings, XDP program, NIC queue.}
+\caption{\label{fig:afxdp-design} The iokernel's AF\_XDP backend. \todo{caption}}
+\end{figure}
+%---------------------------
+
+\subsection{Receive path}
+\label{sec:rx}
+Filler: UMEM placement in the shared ingress region, fill-ring refill, RX
+batching, handing buffers to runtimes without a copy.
+
+\subsection{Transmit path}
+\label{sec:tx}
+Filler: TX ring, completion handling, wakeups/kicks, software checksums.
+
+\subsection{Flow steering in eBPF}
+\label{sec:bpfhash}
+Filler: why the NIC's RSS can't be used on the zero-copy queue, and how the XDP
+program computes Caladan's Toeplitz hash and prepends it as metadata.
+
+%---------------------------
+\begin{figure}[t]
+\centering
+\placeholder{Diagram: XDP program flow and the 12-byte metadata prepended
+with \texttt{bpf\_xdp\_adjust\_head}.}
+\caption{\label{fig:bpfhash} Steering metadata written by the XDP program.
+\todo{caption}}
+\end{figure}
+%---------------------------
+
+\subsection{Zero-copy versus copy mode}
+\label{sec:modes}
+Filler: queue setup for each mode on mlx5 (zero-copy queues at
+\texttt{20 + channel}, ntuple rule; copy mode on queue 0).
+
+
+%-------------------------------------------------------------------------------
+\section{Implementation}
+\label{sec:impl}
+%-------------------------------------------------------------------------------
+
+Filler: lines of code, files touched, kernel and libxdp versions, iokernel
+command line. \todo{also: how the DPDK AF\_XDP/AF\_PACKET drivers were enabled
+for comparison}.
+
+
+%-------------------------------------------------------------------------------
+\section{Evaluation}
+\label{sec:eval}
+%-------------------------------------------------------------------------------
+
+Filler: questions the evaluation answers.
+\begin{itemize}
+  \item How much load does each backend sustain, and at what latency? (\S\ref{sec:eval-load})
+  \item Does Caladan still isolate latency-critical work from interference? (\S\ref{sec:eval-gc}, \S\ref{sec:eval-8b})
+\end{itemize}
+
+\subsection{Setup}
+\label{sec:eval-setup}
+Filler: CloudLab xl170 nodes, NIC, kernel, cores given to each component,
+tuning, memcached workload, load generator.
+
+%---------------------------
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Backend & Description \\
+\midrule
+DPDK + mlx5 & \todo{} \\
+Native AF\_XDP zc + bpfhash & \todo{} \\
+Native AF\_XDP zc & \todo{} \\
+DPDK AF\_XDP PMD zc & \todo{} \\
+Native AF\_XDP copy & \todo{} \\
+DPDK AF\_XDP PMD copy & \todo{} \\
+DPDK AF\_PACKET PMD & \todo{} \\
+\bottomrule
+\end{tabular}
+\caption{\label{tab:backends} Backends compared. \todo{caption}}
+\end{table}
+%---------------------------
+
+\subsection{Throughput and latency}
+\label{sec:eval-load}
+Filler: Figure~\ref{fig:fig4} shows latency against offered load;
+Figure~\ref{fig:fig4-peak} summarizes the peak clean load of each backend.
+
+%---------------------------
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig4-default.png}
+\caption{\label{fig:fig4} memcached median and 99.9th-percentile latency
+against offered load, alone and with the stream-DRAM antagonist.
+\todo{caption}}
+\end{figure*}
+%---------------------------
+
+%---------------------------
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig4-peak-default.png}
+\caption{\label{fig:fig4-peak} Highest load each backend serves with no drops,
+alone and with stream-DRAM. \todo{caption}}
+\end{figure}
+%---------------------------
+
+Filler: native vs.\ DPDK's AF\_XDP driver. Filler: zero-copy vs.\ copy.
+
+\subsubsection{Why AF\_PACKET lags}
+\label{sec:eval-afpacket}
+Filler: \todo{results of the ring-size and TX-queue experiments}.
+
+\subsection{Interference: garbage collection}
+\label{sec:eval-gc}
+Filler: reproduces Caladan's Figure 5 with the synthetic GC antagonist.
+
+%---------------------------
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{gc-default.png}
+\caption{\label{fig:gc} memcached latency next to a garbage-collecting
+antagonist. \todo{caption}}
+\end{figure}
+%---------------------------
+% Zoomed variants (runs/plots/zoomed/, runs/plots/zoomed-1gc/) share the
+% filename gc-default.png; rename on upload (e.g. gc-zoomed.png) to use them.
+
+\subsection{Interference: \todo{Figure 8b workload}}
+\label{sec:eval-8b}
+Filler: reproduces Caladan's Figure 8b.
+
+%---------------------------
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig8b.png}
+\caption{\label{fig:fig8b} \todo{caption}}
+\end{figure}
+%---------------------------
+
+
+%-------------------------------------------------------------------------------
+\section{Discussion and Limitations}
+\label{sec:discussion}
+%-------------------------------------------------------------------------------
+
+Filler: hard-coded hardware assumptions, single dataplane queue, mlx5 on Linux
+5.15 specifics, the preload hang, one repetition per sweep.
+
+
+%-------------------------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+%-------------------------------------------------------------------------------
+
+Filler: kernel-bypass systems; AF\_XDP-based systems; core-allocating
+schedulers.
+
+
+%-------------------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+%-------------------------------------------------------------------------------
+
+Filler: one paragraph restating the result.
+
+
+%-------------------------------------------------------------------------------
+\section*{Acknowledgments}
+%-------------------------------------------------------------------------------
+
+\todo{}
+
+%-------------------------------------------------------------------------------
+\section*{Availability}
+%-------------------------------------------------------------------------------
+
+Filler: code and benchmark scripts at \todo{repository URL}.
+
+%-------------------------------------------------------------------------------
+\bibliographystyle{plain}
+\bibliography{\jobname}
+
+\end{document}

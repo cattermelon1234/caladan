@@ -57,6 +57,8 @@ bool cfg_prio_is_lc;
 unsigned int cfg_request_hardware_queues = DIRECTPATH_REQUEST_NONE;
 uint64_t cfg_ht_punish_us;
 uint64_t cfg_qdelay_us = 10;
+unsigned int cfg_rxq_occ_thresh;		/* 0: off */
+unsigned int cfg_rate_headroom_pct;	/* 0: off */
 uint64_t cfg_quantum_us = 100;
 
 static inline size_t shm_page_size(void)
@@ -378,6 +380,8 @@ int ioqueues_register_iokernel(void)
 				  SCHED_PRIO_LC : SCHED_PRIO_BE;
 	hdr->sched_cfg.ht_punish_us = cfg_ht_punish_us;
 	hdr->sched_cfg.qdelay_us = cfg_qdelay_us;
+	hdr->sched_cfg.rxq_occ_thresh = cfg_rxq_occ_thresh;
+	hdr->sched_cfg.rate_headroom_pct = cfg_rate_headroom_pct;
 	hdr->sched_cfg.max_cores = maxks;
 	hdr->sched_cfg.guaranteed_cores = guaranteedks;
 	hdr->sched_cfg.preferred_socket = preferred_socket;

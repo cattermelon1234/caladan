@@ -1,7 +1,8 @@
 /*
  * afxdp.h - AF_XDP packet I/O for the iokernel (alternative to DPDK)
  *
- * Selected with the "afxdp IFACE QUEUE copy|zc [bpfhash]" command line option and
+ * Selected with the "afxdp IFACE QUEUE copy|zc [bpfhash] [rings N] [txthread CPU]"
+ * command line option and
  * built only when CONFIG_AF_XDP=y. This header has no libxdp dependency so
  * the rest of the iokernel compiles either way.
  *
@@ -27,6 +28,7 @@ struct afxdp_cfg {
 	bool		zero_copy;	/* require zero-copy (else copy mode) */
 	bool		bpf_hash;	/* parse + hash in our XDP program */
 	uint32_t	ring_size;	/* Fill and RX ring entries; 0 = default */
+	int		tx_thread_cpu;	/* TX kick thread's CPU; -1 = none */
 };
 
 extern struct afxdp_cfg afxdp_cfg;

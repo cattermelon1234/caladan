@@ -18,6 +18,7 @@ Backends (`VARIANTS` in `fig4/run.py`):
 | `afxdp-zc` | `afxdp IFACE 20 zc` | AF_XDP zero-copy (mlx5 exposes zero-copy queues at `20 + channel`) |
 | `afxdp-zc-bpf` | `afxdp IFACE 20 zc bpfhash` | zero-copy plus XDP parse + hash |
 | `afxdp-*-rings16k` | `... rings 16384` | larger Fill/RX rings |
+| `afxdp-copy-txthread` | `afxdp IFACE 0 copy txthread 19` | copy mode with the TX kicks (and the kernel's send work) on CPU 19 instead of the dataplane core |
 
 The whole flow runs from one controller machine (a laptop is fine) that
 reaches the nodes over SSH on their management network. Nothing needs to be
@@ -117,8 +118,8 @@ grep -q '^CONFIG_AF_XDP=' build/config && sed -i 's/^CONFIG_AF_XDP=n$/CONFIG_AF_
   || echo 'CONFIG_AF_XDP=y' >> build/config
 grep '^CONFIG_' build/config
 
-make submodules                                     # DPDK, rdma-core, SPDK, PCM (long)
 ./tools/af_xdp_probe/cloudlab/install_libxdp.sh     # libxdp 1.4.2 + libbpf into /usr/local
+make submodules                                     # DPDK (incl. its net_af_xdp PMD), rdma-core, SPDK, PCM (long)
 export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig     # every make below needs it (libxdp)
 make -j"$(nproc)"                                   # iokerneld + libbase/libnet/libruntime
 (cd ksched && make -j"$(nproc)")

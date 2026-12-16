@@ -29,6 +29,9 @@ enum {
 	// IOK_NET_MODE_DPDK_GVE,
 	IOK_NET_MODE_DPDK_MANA,
 	IOK_NET_MODE_DPDK_BNXT,
+	// DPDK's net_af_xdp PMD (an AF_XDP socket behind ethdev), for comparing
+	// against the native AF_XDP backend; no RSS hash, offloads or rte_flow.
+	IOK_NET_MODE_DPDK_AF_XDP_PMD,
 	// IOK_NET_MODE_DPDK_IXGBE,
 	// IOK_NET_MODE_DPDK_I40E,
 
@@ -216,6 +219,15 @@ struct proc {
 
 	float			load;
 	struct runtime_info	*runtime_info;
+
+	/* network signals: packet arrivals (counted at delivery) and the
+	 * smoothed arrival rate (updated in sched_measure_delay()) */
+	uint64_t		rx_pkts;
+	uint64_t		rx_rate_last_pkts;
+	uint64_t		rx_rate_last_tsc;
+	float			rx_rate_ewma;	/* packets/s */
+	float			rx_rate_slope;	/* change in rx_rate_ewma, packets/s per ms */
+	float			rx_svc_ewma;	/* RXQ entries consumed by kthreads, per s */
 
 	struct shm_region	region;
 	struct list_head	owned_rx_bufs;
@@ -442,6 +454,10 @@ enum {
 
 	SCHED_RUN,
 	PREEMPT,
+	CORE_RUN,	/* a kthread was started on a core (core reallocations) */
+	NETSIG_OCC,	/* IAS: congested by RXQ occupancy only */
+	NETSIG_RATE,	/* IAS: congested by arrival rate vs. capacity only */
+	NETSIG_EXTRA_CORES, /* IAS: cores granted beyond the first in one round */
 
 	RX_REFILL,
 

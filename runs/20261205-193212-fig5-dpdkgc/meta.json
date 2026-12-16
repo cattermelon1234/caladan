@@ -1,0 +1,45 @@
+{
+  "args": {
+    "variants": "dpdk",
+    "antagonists": "gc",
+    "client": "node1",
+    "mpps": 0.8,
+    "runtime": 120,
+    "window_us": 20000,
+    "conns": 400,
+    "nvalues": 32000000,
+    "coalesce": "default",
+    "reps": 1,
+    "preload_tries": 10,
+    "heap_mb": 1024,
+    "gc_every_mb": 512,
+    "work_iters": 2000,
+    "alloc_objs": 4,
+    "gc_wait": 60,
+    "membw": true,
+    "calibrate": false,
+    "calibrate_s": 30,
+    "label": "fig5-dpdkgc",
+    "out": "/users/USER/caladan/tools/bench/results"
+  },
+  "started": "20261205-193212",
+  "experiment": "gc-timeseries",
+  "git_head": "9967cf6b881fb0e96ea33fadeaf1ff33026914b5",
+  "git_dirty": "M tools/bench/gc/run.py",
+  "server_tune": "no_turbo=1 governors= 20 performance; thp=never cstate_holder=running irqbalance=inactive hugepages=5192 ksched=loaded kernel=5.15.0-203-generic\n",
+  "client_tune": "no_turbo=1 governors= 20 performance; thp=never cstate_holder=running irqbalance=inactive hugepages=5192 ksched=loaded kernel=5.15.0-203-generic\n",
+  "server_clock": "yes\n",
+  "client_clock": "yes\n",
+  "server_mac": "9c:dc:71:49:a8:81",
+  "server_cores": "0-8,10-18",
+  "irq_cpu": 9,
+  "query_cpu": 19,
+  "lc_threads": 16,
+  "memcached_args": "-t 16 -U 11211 -p 11211 -c 32768 -m 32000 -b 32768 -o hashpower=25,no_hashexpand,lru_crawler,lru_maintainer,idle_timeout=0,slab_reassign",
+  "variants": {
+    "dpdk": {
+      "iok": "nicpci 0000:03:00.1",
+      "nic": "dpdk"
+    }
+  }
+}

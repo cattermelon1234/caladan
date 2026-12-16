@@ -1,0 +1,50 @@
+{
+  "args": {
+    "backends": "dpdk,afxdp-zc-bpf",
+    "mechanisms": "ksched,pinned",
+    "apps": 6,
+    "guaranteed": 2,
+    "lc_kthreads": 4,
+    "be_apps": 1,
+    "be_kthreads": 16,
+    "service_us": 5,
+    "mpps": "0.5,0.75,1.0,1.25,1.5,1.75,2.0,2.25,2.5,2.75,3.0",
+    "runtime": 10,
+    "conns": 128,
+    "clients": "node1,node2",
+    "point_tries": 2,
+    "reps": 1,
+    "label": "fig8b",
+    "out": "REPO/tools/bench/results"
+  },
+  "started": "20261207-230956",
+  "experiment": "fig8b",
+  "git_head": "57b57c2bdbe5890ec3f4754d2e0a9013bf87a9ae",
+  "git_dirty": "M iokernel/defs.h\n M iokernel/sched.c\n M iokernel/stat.c\n?? tools/bench/fig8b/",
+  "server_tune": "no_turbo=1 governors= 20 performance; thp=never cstate_holder=running irqbalance=inactive hugepages=5192 ksched=loaded kernel=5.15.0-203-generic\n",
+  "server_mac": "9c:dc:71:5b:22:b1",
+  "server_cores": "0-8,10-18",
+  "irq_cpu": 9,
+  "lc_ips": [
+    "192.168.1.100",
+    "192.168.1.101",
+    "192.168.1.102",
+    "192.168.1.103",
+    "192.168.1.104",
+    "192.168.1.105"
+  ],
+  "be_ips": [
+    "192.168.1.90"
+  ],
+  "guaranteed": 2,
+  "backends": {
+    "dpdk": {
+      "iok": "nicpci 0000:03:00.1",
+      "nic": "dpdk"
+    },
+    "afxdp-zc-bpf": {
+      "iok": "afxdp ens1f1np1 20 zc bpfhash",
+      "nic": "zc"
+    }
+  }
+}

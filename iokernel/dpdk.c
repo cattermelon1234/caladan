@@ -44,6 +44,7 @@
 
 #include <base/log.h>
 
+#include "afxdp_hash.h"
 #include "defs.h"
 #include "sched.h"
 
@@ -80,6 +81,18 @@ static const struct rte_eth_conf port_conf_default = {
 		.offloads = RTE_ETH_TX_OFFLOAD_IPV4_CKSUM | RTE_ETH_TX_OFFLOAD_UDP_CKSUM | RTE_ETH_TX_OFFLOAD_TCP_CKSUM,
 	},
 };
+
+/* true if the user passed a --vdev in the DPDK arguments (after "--") */
+static bool dpdk_args_have_vdev(void)
+{
+	int i;
+
+	for (i = 0; i < dpdk_argc; i++) {
+		if (!strncmp(dpdk_argv[i], "--vdev", strlen("--vdev")))
+			return true;
+	}
+	return false;
+}
 
 /*
  * Initializes a given port using global settings and with the RX buffers
@@ -122,6 +135,9 @@ static inline int dpdk_port_init(uint8_t port, struct rte_mempool *mbuf_pool)
 		dp.dataplane_mode = IOK_NET_MODE_DPDK_MANA;
 	} else if (!strncmp(dev_info.driver_name, "net_bnxt", strlen("net_bnxt"))) {
 		dp.dataplane_mode = IOK_NET_MODE_DPDK_BNXT;
+	} else if (!strncmp(dev_info.driver_name, "net_af_xdp",
+			    strlen("net_af_xdp"))) {
+		dp.dataplane_mode = IOK_NET_MODE_DPDK_AF_XDP_PMD;
 	}
 
 	if (dp.dataplane_mode == IOK_NET_MODE_DPDK_MLX5) {
@@ -145,6 +161,30 @@ static inline int dpdk_port_init(uint8_t port, struct rte_mempool *mbuf_pool)
 		// allocate a new buffer from the same mempool, since our TX
 		// mempool only attaches to external buffers.
 		cfg.tx_offloads_disabled = iok_info->no_tx_offloads = true;
+	}
+
+	/*
+	 * DPDK's AF_XDP PMD: ask only for offloads it has. Without an RSS hash
+	 * the iokernel hashes in software with the same key and function as the
+	 * native AF_XDP backend (rx.c), and without TX checksum offload the
+	 * runtimes compute checksums, as with that backend.
+	 */
+	if (dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_XDP_PMD) {
+		port_conf.rxmode.offloads &= dev_info.rx_offload_capa;
+		port_conf.txmode.offloads &= dev_info.tx_offload_capa;
+		port_conf.rx_adv_conf.rss_conf.rss_hf &=
+			dev_info.flow_type_rss_offloads;
+		if (!port_conf.rx_adv_conf.rss_conf.rss_hf)
+			port_conf.rxmode.mq_mode = RTE_ETH_MQ_RX_NONE;
+		if ((port_conf.txmode.offloads & RTE_ETH_TX_OFFLOAD_TCP_CKSUM) == 0)
+			cfg.tx_offloads_disabled = iok_info->no_tx_offloads = true;
+		/* local traffic would need a software loopback like afxdp.c's */
+		cfg.allow_loopback = false;
+		afxdp_publish_rss_key(iok_info);
+		log_info("dpdk: net_af_xdp PMD: rx offloads 0x%" PRIx64
+			 " tx offloads 0x%" PRIx64 " rss_hf 0x%" PRIx64,
+			 port_conf.rxmode.offloads, port_conf.txmode.offloads,
+			 port_conf.rx_adv_conf.rss_conf.rss_hf);
 	}
 
 	// bnxt requires packets to be at least 52 bytes.
@@ -216,7 +256,10 @@ static inline int dpdk_port_init(uint8_t port, struct rte_mempool *mbuf_pool)
 	/* Enable RX in promiscuous mode for the Ethernet device. */
 	rte_eth_promiscuous_enable(port);
 
-	/* record the RSS hash key */
+	/* record the RSS hash key (the AF_XDP PMD uses the published software
+	 * key instead; see above) */
+	if (dp.dataplane_mode == IOK_NET_MODE_DPDK_AF_XDP_PMD)
+		return 0;
 	rss_conf.rss_key = iok_info->rss_key;
 	rss_conf.rss_key_len = ARRAY_SIZE(iok_info->rss_key);
 	retval = rte_eth_dev_rss_hash_conf_get(port, &rss_conf);
@@ -296,6 +339,9 @@ int dpdk_init(void)
 	} else if (nic_pci_addr_str) {
 		ARGV("--allow");
 		ARGV(nic_pci_addr_str);
+	} else if (dpdk_args_have_vdev()) {
+		/* e.g. -- --vdev=net_af_xdp0,iface=...: that is the only port */
+		ARGV("--no-pci");
 	} else {
 		ARGV("--vdev=net_tap0");
 	}

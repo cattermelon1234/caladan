@@ -16,7 +16,7 @@ kernels without DPDK or directpath support. The work happens on branch
 | The AF_XDP backend's design and history | `tools/af_xdp_probe/README.md`, `tools/af_xdp_probe/MIGRATION.md` |
 | AF_XDP backend code | `iokernel/afxdp.c`, `iokernel/afxdp.h`, `iokernel/afxdp_hash.h` |
 | XDP program, and its test against the C reference | `iokernel/bpf/afxdp_steer.bpf.c`, `iokernel/bpf/run_steer_test.sh` |
-| iokernel command line (`afxdp IFACE QUEUE copy\|zc [bpfhash] [rings N]`) | `parse_afxdp_args()` in `iokernel/main.c` |
+| iokernel command line (`afxdp IFACE QUEUE copy\|zc [bpfhash] [rings N] [txthread CPU]`) | `parse_afxdp_args()` in `iokernel/main.c` |
 
 ## Things that are easy to get wrong
 
