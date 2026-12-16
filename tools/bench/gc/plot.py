@@ -34,6 +34,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FixedLocator, NullLocator, ScalarFormatter  # noqa: E402
 
+# font sizes (points); --paper swaps in larger ones for a smaller figure
+FS = dict(tick=8, label=9, col=10, legend=8.5)
+PAPER_FS = dict(tick=8, label=8.5, col=8.5, legend=8.5)
+
 # Same validated categorical slots as tools/bench/fig4/plot.py.
 PLOTTED = [
     ("dpdk", "DPDK", "#257de0"),
@@ -200,7 +204,7 @@ def style(ax, ylabel, log=False, xlabel=True):
         ax.spines[s].set_visible(False)
     for s in ("left", "bottom"):
         ax.spines[s].set_color(TEXT2)
-    ax.tick_params(colors=TEXT2, labelsize=8)
+    ax.tick_params(colors=TEXT2, labelsize=FS["tick"])
     ax.grid(True, axis="y", color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     if log:
@@ -210,9 +214,9 @@ def style(ax, ylabel, log=False, xlabel=True):
         ax.yaxis.set_minor_locator(NullLocator())
         ax.yaxis.set_major_formatter(ScalarFormatter())
     if ylabel:
-        ax.set_ylabel(ylabel, color=TEXT, fontsize=9)
+        ax.set_ylabel(ylabel, color=TEXT, fontsize=FS["label"])
     if xlabel:
-        ax.set_xlabel("Time (s)", color=TEXT, fontsize=9)
+        ax.set_xlabel("Time (s)", color=TEXT, fontsize=FS["label"])
 
 
 def gaps(xs, ys):
@@ -220,7 +224,8 @@ def gaps(xs, ys):
     return xs, [float("nan") if y is None else y for y in ys]
 
 
-def plot(runs, coalesce, out, start, span, variants=None, linear=False, lat_ylim=None):
+def plot(runs, coalesce, out, start, span, variants=None, linear=False, lat_ylim=None,
+         paper=False):
     cols = [(v, lab, c) for v, lab, c in PLOTTED
             if (v, "gc", coalesce) in runs or (v, "none", coalesce) in runs]
     known = {v for v, _, _ in PLOTTED}
@@ -230,15 +235,19 @@ def plot(runs, coalesce, out, start, span, variants=None, linear=False, lat_ylim
         cols = [c for c in cols if c[0] in variants]
     if not cols:
         return None
-    fig, axes = plt.subplots(3, len(cols), figsize=(3.6 * len(cols) + 0.8, 7.2),
-                             dpi=200, sharex=True, squeeze=False)
+    # paper: full text width of a two-column page, no title
+    size = (7.0, 5.4) if paper else (3.6 * len(cols) + 0.8, 7.2)
+    fig, axes = plt.subplots(3, len(cols), figsize=size,
+                             dpi=300 if paper else 200, sharex=True, squeeze=False)
     lat_max = 10
     for j, (variant, label, color) in enumerate(cols):
         ax_lat, ax_ops, ax_bw = axes[0][j], axes[1][j], axes[2][j]
-        style(ax_lat, "99.9% latency (µs)" if j == 0 else "", log=not linear, xlabel=False)
-        style(ax_ops, "BE throughput (Mops/s)" if j == 0 else "", xlabel=False)
-        style(ax_bw, "Memory bandwidth (GB/s)" if j == 0 else "")
-        ax_lat.set_title(label, color=TEXT, fontsize=10, loc="left")
+        style(ax_lat, ("p99.9 (µs)" if paper else "99.9% latency (µs)") if j == 0 else "",
+              log=not linear, xlabel=False)
+        style(ax_ops, ("BE (Mops/s)" if paper else "BE throughput (Mops/s)") if j == 0 else "",
+              xlabel=False)
+        style(ax_bw, ("Mem. BW (GB/s)" if paper else "Memory bandwidth (GB/s)") if j == 0 else "")
+        ax_lat.set_title(label, color=TEXT, fontsize=FS["col"], loc="left")
         gc_run = runs.get((variant, "gc", coalesce))
         base = runs.get((variant, "none", coalesce))
         if base:
@@ -260,7 +269,7 @@ def plot(runs, coalesce, out, start, span, variants=None, linear=False, lat_ylim
                 lat_max = max([lat_max] + [y for y in a["p999"] if y])
             else:
                 ax_lat.text(0.5, 0.5, "no latency windows", transform=ax_lat.transAxes,
-                            ha="center", color=TEXT2, fontsize=9)
+                            ha="center", color=TEXT2, fontsize=FS["label"])
         ax_ops.set_ylim(bottom=0)
         ax_bw.set_ylim(bottom=0)
         ax_lat.set_xlim(start, start + span)
@@ -280,7 +289,15 @@ def plot(runs, coalesce, out, start, span, variants=None, linear=False, lat_ylim
     handles.append(plt.Rectangle((0, 0), 1, 1, color=GC_BAR))
     labels.append("garbage collection")
     fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False,
-               fontsize=8.5, labelcolor=TEXT, bbox_to_anchor=(0.5, -0.005))
+               fontsize=FS["legend"], labelcolor=TEXT, bbox_to_anchor=(0.5, -0.005))
+    if paper:
+        fig.tight_layout(rect=(0, 0.05, 1, 1), h_pad=0.6, w_pad=0.8)
+        paths = []
+        for ext in ("pdf", "png"):
+            paths.append(os.path.join(out, f"gc-{coalesce}-paper.{ext}"))
+            fig.savefig(paths[-1], facecolor="white")
+        plt.close(fig)
+        return paths[-1]
     setting = ("AF_XDP interrupt batching off" if coalesce == "off" else
                "AF_XDP with the driver's default interrupt batching")
     fig.suptitle(f"memcached beside a garbage-collected BE task ({setting})",
@@ -350,13 +367,19 @@ def main():
     ap.add_argument("--linear", action="store_true", help="linear latency axis")
     ap.add_argument("--lat_ylim", type=float, nargs=2, metavar=("LO", "HI"),
                     help="latency axis range in µs")
+    ap.add_argument("--paper", action="store_true",
+                    help="no title, larger text, 7 in wide; writes gc-<batching>-paper.{pdf,png}")
     a = ap.parse_args()
+    if a.paper:
+        FS.update(PAPER_FS)
+        plt.rcParams.update({"pdf.fonttype": 42, "ps.fonttype": 42})
     out = a.out or a.dirs[-1]
     os.makedirs(out, exist_ok=True)
     runs = load(a.dirs)
     for c in sorted({k[2] for k in runs}):
         p = plot(runs, c, out, a.start, a.span,
-                 a.variants.split(",") if a.variants else None, a.linear, a.lat_ylim)
+                 a.variants.split(",") if a.variants else None, a.linear, a.lat_ylim,
+                 a.paper)
         if p:
             print(p)
     print(summary(runs, out))
